@@ -1,0 +1,1431 @@
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import {
+  Play,
+  CheckCircle2,
+  Circle,
+  BookOpen,
+  FileText,
+  ExternalLink,
+  Search,
+  Download,
+  ChevronDown,
+  ChevronRight,
+  SkipForward,
+  SkipBack,
+  Clock,
+  Sparkles,
+  Keyboard,
+  FileCode,
+  ShieldCheck,
+  X,
+  Sliders,
+  Check,
+  Subtitles,
+  Languages,
+  StickyNote,
+  Command,
+  Cloud,
+  CheckSquare,
+  Square,
+  Menu
+} from 'lucide-react';
+import { VideoPlayer, VideoSkin, Video } from '@videojs/react/video';
+import { CourseData, ProgressData, Lesson, Section, SubtitleSearchResult } from './types';
+
+function formatDuration(sec: number = 0, style: 'short' | 'long' = 'short'): string {
+  if (!sec || isNaN(sec) || sec <= 0) return style === 'short' ? '--:--' : '0m';
+  const totalSec = Math.round(sec);
+  const hours = Math.floor(totalSec / 3600);
+  const minutes = Math.floor((totalSec % 3600) / 60);
+  const seconds = totalSec % 60;
+
+  if (style === 'short') {
+    if (hours > 0) {
+      return `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+    }
+    return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+  }
+
+  if (hours > 0) {
+    return `${hours}h ${String(minutes).padStart(2, '0')}m`;
+  }
+  return `${minutes}m`;
+}
+
+export default function App() {
+  const [course, setCourse] = useState<CourseData | null>(null);
+  const [progress, setProgress] = useState<ProgressData>({
+    completed: {},
+    positions: {},
+    notes: {},
+    lastWatched: null,
+    playbackRate: 1.0,
+    autoAdvance: true,
+    subtitleLanguage: 'vi'
+  });
+  const [currentLesson, setCurrentLesson] = useState<Lesson | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filter, setFilter] = useState<'all' | 'uncompleted' | 'completed'>('all');
+  const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({});
+  const [activeTab, setActiveTab] = useState<'notes' | 'shortcuts'>('notes');
+  const [saveStatus, setSaveStatus] = useState<'saved' | 'saving'>('saved');
+  const [showShortcutsModal, setShowShortcutsModal] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [customSubUrl, setCustomSubUrl] = useState<string | null>(null);
+  const [searchMode, setSearchMode] = useState<'lessons' | 'subtitles'>('lessons');
+  const [subtitleResults, setSubtitleResults] = useState<SubtitleSearchResult[]>([]);
+  const [isSearchingSubtitles, setIsSearchingSubtitles] = useState(false);
+  const [subLangFilter, setSubLangFilter] = useState<'all' | 'vi' | 'en'>('all');
+
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const skinWrapperRef = useRef<HTMLDivElement>(null);
+  const pendingSeekRef = useRef<{ lessonId: string; time: number } | null>(null);
+  const restoredLessonRef = useRef<string | null>(null);
+  const isApplyingSubRef = useRef<boolean>(false);
+  const lastThrottledTimeRef = useRef<number>(0);
+  const notesTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastSavedPosRef = useRef<number>(0);
+  const progressRef = useRef<ProgressData>(progress);
+  progressRef.current = progress;
+
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg(null), 3000);
+  };
+
+  const saveProgressToBackend = useCallback(async (newProgress: ProgressData) => {
+    try {
+      setSaveStatus('saving');
+      await fetch('/api/progress', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newProgress)
+      });
+      setSaveStatus('saved');
+    } catch (e) {
+      console.error('Failed to save progress:', e);
+    }
+  }, []);
+
+  const savePosition = useCallback((lessonId: string, time: number, syncBackend: boolean = false) => {
+    if (!lessonId || isNaN(time)) return;
+    lastSavedPosRef.current = time;
+
+    setProgress(prev => {
+      const updated = {
+        ...prev,
+        positions: { ...prev.positions, [lessonId]: time }
+      };
+      if (syncBackend) {
+        saveProgressToBackend(updated);
+      }
+      return updated;
+    });
+  }, [saveProgressToBackend]);
+
+  // Initial Data Fetch
+  useEffect(() => {
+    async function loadData() {
+      try {
+        const [cRes, pRes] = await Promise.all([
+          fetch('/api/course').then(r => r.json()),
+          fetch('/api/progress').then(r => r.json())
+        ]);
+        setCourse(cRes);
+        if (!pRes.subtitleLanguage) {
+          pRes.subtitleLanguage = 'vi';
+        }
+        setProgress(pRes);
+
+        const all: Lesson[] = [];
+        cRes.sections.forEach((s: Section) => s.lessons.forEach((l: Lesson) => all.push(l)));
+
+        let initial: Lesson | null = null;
+        if (pRes.lastWatched) {
+          initial = all.find(l => l.id === pRes.lastWatched) || null;
+        }
+        if (!initial && all.length > 0) {
+          initial = all[0];
+        }
+
+        if (initial) {
+          setCurrentLesson(initial);
+          const secId = initial.id.split('/')[0];
+          setExpandedSections({ [secId]: true });
+        }
+      } catch (err) {
+        console.error('Failed to load course data:', err);
+      }
+    }
+    loadData();
+  }, []);
+
+  const allLessons = useMemo(() => {
+    if (!course) return [];
+    const list: Lesson[] = [];
+    course.sections.forEach(s => s.lessons.forEach(l => list.push(l)));
+    return list;
+  }, [course]);
+
+  // Overall Duration & Completion Stats
+  const stats = useMemo(() => {
+    const totalCount = allLessons.length;
+    let completedCount = 0;
+    let totalDurationSec = 0;
+    let watchedDurationSec = 0;
+
+    allLessons.forEach(l => {
+      const dur = l.duration || 0;
+      totalDurationSec += dur;
+
+      if (progress.completed[l.id]) {
+        completedCount++;
+        watchedDurationSec += dur;
+      } else if (progress.positions[l.id]) {
+        watchedDurationSec += Math.min(progress.positions[l.id], dur);
+      }
+    });
+
+    const percentCount = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;
+    const percentTime = totalDurationSec > 0 ? Math.round((watchedDurationSec / totalDurationSec) * 100) : 0;
+
+    return {
+      totalCount,
+      completedCount,
+      percentCount,
+      totalDurationSec,
+      watchedDurationSec,
+      percentTime,
+      totalDurationFormatted: formatDuration(totalDurationSec, 'long'),
+      watchedDurationFormatted: formatDuration(watchedDurationSec, 'long')
+    };
+  }, [allLessons, progress.completed, progress.positions]);
+
+  const currentSection = useMemo(() => {
+    if (!course || !currentLesson) return null;
+    return course.sections.find(s => currentLesson.id.startsWith(s.id)) || null;
+  }, [course, currentLesson]);
+
+  const toggleComplete = (lessonId: string, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    setProgress(prev => {
+      const updated = { ...prev };
+      const newCompleted = { ...prev.completed };
+      if (newCompleted[lessonId]) {
+        delete newCompleted[lessonId];
+      } else {
+        newCompleted[lessonId] = true;
+        showToast('Đã đánh dấu hoàn thành bài học');
+      }
+      updated.completed = newCompleted;
+      saveProgressToBackend(updated);
+      return updated;
+    });
+  };
+
+  const handleSelectLesson = (lesson: Lesson) => {
+    if (videoRef.current && currentLesson && currentLesson.type === 'video') {
+      const currentTime = videoRef.current.currentTime;
+      savePosition(currentLesson.id, currentTime, true);
+    }
+    restoredLessonRef.current = null;
+    setCustomSubUrl(null);
+    setCurrentLesson(lesson);
+    const secId = lesson.id.split('/')[0];
+    setExpandedSections(prev => ({ ...prev, [secId]: true }));
+    setMobileMenuOpen(false); // Close mobile drawer on selection
+
+    setProgress(prev => {
+      const updated = { ...prev, lastWatched: lesson.id };
+      saveProgressToBackend(updated);
+      return updated;
+    });
+  };
+
+  const navigateLesson = (delta: number) => {
+    if (!currentLesson || allLessons.length === 0) return;
+    const idx = allLessons.findIndex(l => l.id === currentLesson.id);
+    if (idx === -1) return;
+    const nextIdx = idx + delta;
+    if (nextIdx >= 0 && nextIdx < allLessons.length) {
+      handleSelectLesson(allLessons[nextIdx]);
+    } else if (nextIdx >= allLessons.length) {
+      showToast('Đã đến bài học cuối cùng');
+    }
+  };
+
+  const applySubtitleLanguage = useCallback((lang: string) => {
+    const video = videoRef.current;
+    if (!video || !video.textTracks) return;
+
+    isApplyingSubRef.current = true;
+    try {
+      for (let i = 0; i < video.textTracks.length; i++) {
+        const track = video.textTracks[i];
+        if (track.kind !== 'subtitles' && track.kind !== 'captions') continue;
+        if (lang === 'off') {
+          track.mode = 'disabled';
+        } else if (track.language === lang) {
+          track.mode = 'showing';
+        } else {
+          track.mode = 'disabled';
+        }
+      }
+    } finally {
+      setTimeout(() => {
+        isApplyingSubRef.current = false;
+      }, 0);
+    }
+  }, []);
+
+  const setSubtitleLanguage = (lang: string) => {
+    applySubtitleLanguage(lang);
+    setProgress(prev => {
+      const updated = { ...prev, subtitleLanguage: lang };
+      saveProgressToBackend(updated);
+      return updated;
+    });
+    if (lang === 'vi') showToast('Phụ đề: Tiếng Việt');
+    else if (lang === 'en') showToast('Phụ đề: English');
+    else showToast('Đã tắt phụ đề');
+  };
+
+  // Sync native textTracks changes (from VideoSkin captions menu) back to React state
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !video.textTracks || !currentLesson || currentLesson.type !== 'video') return;
+
+    const handleTrackChange = () => {
+      if (isApplyingSubRef.current || restoredLessonRef.current !== currentLesson.id) return;
+      let activeLang = 'off';
+      for (let i = 0; i < video.textTracks.length; i++) {
+        const track = video.textTracks[i];
+        if ((track.kind === 'subtitles' || track.kind === 'captions') && track.mode === 'showing') {
+          activeLang = track.language || 'custom';
+          break;
+        }
+      }
+      if (activeLang !== 'custom' && activeLang !== progressRef.current.subtitleLanguage) {
+        setProgress(prev => {
+          const updated = { ...prev, subtitleLanguage: activeLang };
+          saveProgressToBackend(updated);
+          return updated;
+        });
+      }
+    };
+
+    video.textTracks.addEventListener('change', handleTrackChange);
+    return () => {
+      video.textTracks.removeEventListener('change', handleTrackChange);
+    };
+  }, [currentLesson?.id, saveProgressToBackend]);
+
+  // Video lifecycle handlers
+  const handleLoadedMetadata = () => {
+    const video = videoRef.current;
+    if (!video || !currentLesson || currentLesson.type !== 'video') return;
+
+    video.playbackRate = progressRef.current.playbackRate || 1.0;
+
+    if (pendingSeekRef.current && pendingSeekRef.current.lessonId === currentLesson.id) {
+      video.currentTime = pendingSeekRef.current.time;
+      pendingSeekRef.current = null;
+      restoredLessonRef.current = currentLesson.id;
+    } else if (restoredLessonRef.current !== currentLesson.id) {
+      const savedPos = progressRef.current.positions[currentLesson.id] || 0;
+      const dur = video.duration || currentLesson.duration || 0;
+      if (savedPos > 0 && (dur <= 0 || savedPos < dur - 3)) {
+        video.currentTime = savedPos;
+      }
+      restoredLessonRef.current = currentLesson.id;
+    }
+
+    applySubtitleLanguage(progressRef.current.subtitleLanguage || 'vi');
+    video.play().catch(() => {});
+  };
+
+  const handlePlayerRateChange = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    const rate = video.playbackRate;
+    if (rate && rate !== progressRef.current.playbackRate) {
+      setProgress(prev => {
+        const updated = { ...prev, playbackRate: rate };
+        saveProgressToBackend(updated);
+        return updated;
+      });
+    }
+  };
+
+  const handleSeeked = () => {
+    if (videoRef.current && currentLesson) {
+      savePosition(currentLesson.id, videoRef.current.currentTime, true);
+    }
+  };
+
+  const handlePause = () => {
+    if (videoRef.current && currentLesson) {
+      savePosition(currentLesson.id, videoRef.current.currentTime, true);
+    }
+  };
+
+  const handleTimeUpdate = () => {
+    const now = Date.now();
+    if (now - lastThrottledTimeRef.current > 3000) {
+      lastThrottledTimeRef.current = now;
+      if (videoRef.current && currentLesson && !videoRef.current.paused) {
+        savePosition(currentLesson.id, videoRef.current.currentTime, false);
+      }
+    }
+  };
+
+  const handleEnded = () => {
+    if (!currentLesson) return;
+    toggleComplete(currentLesson.id);
+    if (progressRef.current.autoAdvance) {
+      setTimeout(() => navigateLesson(1), 1200);
+    }
+  };
+
+  useEffect(() => {
+    const handleBeforeUnload = () => {
+      if (videoRef.current && currentLesson && currentLesson.type === 'video') {
+        const time = videoRef.current.currentTime;
+        const currentPrg = progressRef.current;
+        const payload = JSON.stringify({
+          ...currentPrg,
+          positions: { ...currentPrg.positions, [currentLesson.id]: time }
+        });
+        const blob = new Blob([payload], { type: 'application/json' });
+        navigator.sendBeacon('/api/progress', blob);
+      }
+    };
+
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    window.addEventListener('pagehide', handleBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      window.removeEventListener('pagehide', handleBeforeUnload);
+    };
+  }, [currentLesson]);
+
+  const setPlaybackSpeed = (speed: number) => {
+    if (videoRef.current) {
+      videoRef.current.playbackRate = speed;
+    }
+    setProgress(prev => {
+      const updated = { ...prev, playbackRate: speed };
+      saveProgressToBackend(updated);
+      return updated;
+    });
+  };
+
+  const toggleAutoAdvance = () => {
+    setProgress(prev => {
+      const updated = { ...prev, autoAdvance: !prev.autoAdvance };
+      saveProgressToBackend(updated);
+      return updated;
+    });
+  };
+
+  const handleNoteChange = (text: string) => {
+    if (!currentLesson) return;
+    setSaveStatus('saving');
+    setProgress(prev => ({
+      ...prev,
+      notes: { ...prev.notes, [currentLesson.id]: text }
+    }));
+
+    if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
+    saveTimeoutRef.current = setTimeout(() => {
+      setProgress(prev => {
+        saveProgressToBackend(prev);
+        return prev;
+      });
+    }, 800);
+  };
+
+  const insertTimestamp = () => {
+    const video = videoRef.current;
+    const timeSec = video ? Math.floor(video.currentTime) : 0;
+    const mins = String(Math.floor(timeSec / 60)).padStart(2, '0');
+    const secs = String(timeSec % 60).padStart(2, '0');
+    const tag = `[${mins}:${secs}] `;
+
+    const ta = notesTextareaRef.current;
+    if (!ta || !currentLesson) return;
+    const start = ta.selectionStart;
+    const end = ta.selectionEnd;
+    const currentText = progress.notes[currentLesson.id] || '';
+    const newText = currentText.substring(0, start) + tag + currentText.substring(end);
+
+    handleNoteChange(newText);
+    setTimeout(() => {
+      ta.focus();
+      ta.setSelectionRange(start + tag.length, start + tag.length);
+    }, 50);
+  };
+
+  const handleNoteClick = () => {
+    const ta = notesTextareaRef.current;
+    const video = videoRef.current;
+    if (!ta || !video || !currentLesson) return;
+    const pos = ta.selectionStart;
+    const text = progress.notes[currentLesson.id] || '';
+    const slice = text.slice(Math.max(0, pos - 10), Math.min(text.length, pos + 10));
+    const match = slice.match(/\[(\d{1,2}):(\d{2})\]/);
+    if (match) {
+      const seekSec = parseInt(match[1]) * 60 + parseInt(match[2]);
+      video.currentTime = seekSec;
+      showToast(`Đã tua đến ${match[1]}:${match[2]}`);
+    }
+  };
+
+  const handleDropSrt = (e: React.DragEvent) => {
+    e.preventDefault();
+    const files = e.dataTransfer.files;
+    if (files && files.length > 0) {
+      const file = files[0];
+      if (file.name.endsWith('.srt') || file.name.endsWith('.vtt')) {
+        const reader = new FileReader();
+        reader.onload = () => {
+          let text = reader.result as string;
+          if (file.name.endsWith('.srt')) {
+            text = 'WEBVTT\n\n' + text.replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2');
+          }
+          const blob = new Blob([text], { type: 'text/vtt' });
+          const url = URL.createObjectURL(blob);
+          setCustomSubUrl(url);
+          showToast(`Đã nạp file phụ đề: ${file.name}`);
+        };
+        reader.readAsText(file);
+      }
+    }
+  };
+
+  // Subtitle Search Debounced Effect (Elasticsearch)
+  useEffect(() => {
+    if (searchMode !== 'subtitles') return;
+    const q = searchQuery.trim();
+    if (!q) {
+      setSubtitleResults([]);
+      setIsSearchingSubtitles(false);
+      return;
+    }
+
+    setIsSearchingSubtitles(true);
+    const timer = setTimeout(async () => {
+      try {
+        let url = `/api/search?q=${encodeURIComponent(q)}`;
+        if (subLangFilter !== 'all') {
+          url += `&lang=${subLangFilter}`;
+        }
+        const res = await fetch(url);
+        const data = await res.json();
+        setSubtitleResults(data.results || []);
+      } catch (err) {
+        console.error('Subtitle search error:', err);
+      } finally {
+        setIsSearchingSubtitles(false);
+      }
+    }, 250);
+
+    return () => clearTimeout(timer);
+  }, [searchQuery, searchMode, subLangFilter]);
+
+  const handleSelectSubtitleHit = (hit: SubtitleSearchResult) => {
+    const target = allLessons.find(
+      l => l.relativePath === hit.lessonPath || l.relativePath.endsWith(hit.lessonPath) || hit.lessonPath.endsWith(l.relativePath)
+    );
+    if (target) {
+      const seekSec = hit.exactStartTime !== undefined ? hit.exactStartTime : hit.startTime;
+      if (currentLesson?.id === target.id && videoRef.current) {
+        videoRef.current.currentTime = seekSec;
+        videoRef.current.play().catch(() => {});
+      } else {
+        pendingSeekRef.current = { lessonId: target.id, time: seekSec };
+        handleSelectLesson(target);
+      }
+      setMobileMenuOpen(false);
+      showToast(`Đã chuyển đến ${hit.lessonTitle} @ ${hit.timestampStr}`);
+    } else {
+      showToast(`Không tìm thấy video cho bài học này`);
+    }
+  };
+
+  // Keyboard Shortcuts (capture phase so app keys like C/S/N/P override player defaults cleanly)
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement;
+      if (['INPUT', 'TEXTAREA'].includes(target.tagName)) return;
+
+      const video = videoRef.current;
+      const inPlayer = !!target.closest('.aws-vjs-skin');
+
+      if (e.key === 'c' || e.key === 'C') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (currentLesson) toggleComplete(currentLesson.id);
+      } else if (e.key === 'n' || e.key === 'N') {
+        e.preventDefault();
+        e.stopPropagation();
+        navigateLesson(1);
+      } else if (e.key === 'p' || e.key === 'P') {
+        e.preventDefault();
+        e.stopPropagation();
+        navigateLesson(-1);
+      } else if (e.key === 's' || e.key === 'S') {
+        e.preventDefault();
+        e.stopPropagation();
+        const cur = progress.subtitleLanguage || 'vi';
+        const next = cur === 'vi' ? 'en' : (cur === 'en' ? 'off' : 'vi');
+        setSubtitleLanguage(next);
+      } else if (e.key === '/' || ((e.metaKey || e.ctrlKey) && e.key === 'k')) {
+        e.preventDefault();
+        e.stopPropagation();
+        searchInputRef.current?.focus();
+      } else if (!inPlayer) {
+        if (e.code === 'Space' || e.key === 'k') {
+          e.preventDefault();
+          if (video) {
+            if (video.paused) video.play().catch(() => {});
+            else video.pause();
+          }
+        } else if (e.code === 'ArrowRight') {
+          e.preventDefault();
+          if (video) video.currentTime = Math.min(video.duration || Infinity, video.currentTime + 5);
+        } else if (e.code === 'ArrowLeft') {
+          e.preventDefault();
+          if (video) video.currentTime = Math.max(0, video.currentTime - 5);
+        } else if (e.key === 'f' || e.key === 'F') {
+          e.preventDefault();
+          const fsTarget = skinWrapperRef.current?.querySelector('.aws-vjs-skin') || video;
+          if (fsTarget) {
+            if (!document.fullscreenElement) fsTarget.requestFullscreen().catch(() => {});
+            else document.exitFullscreen().catch(() => {});
+          }
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
+  }, [currentLesson, progress.subtitleLanguage]);
+
+  if (!course) {
+    return (
+      <div className="flex h-screen w-screen items-center justify-center bg-[#090D16] text-slate-300">
+        <div className="flex flex-col items-center gap-3">
+          <div className="h-8 w-8 animate-spin rounded-full border-2 border-amber-500 border-t-transparent" />
+          <p className="text-xs font-medium tracking-wide text-slate-400">Đang tải AWS Learning Hub...</p>
+        </div>
+      </div>
+    );
+  }
+
+  const isCurrentDone = currentLesson ? !!progress.completed[currentLesson.id] : false;
+
+  return (
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#090D16] text-slate-100 antialiased selection:bg-amber-500/20 selection:text-amber-300">
+      {/* HEADER */}
+      <header className="z-30 flex h-14 flex-shrink-0 items-center justify-between border-b border-white/[0.08] bg-[#0D1322]/90 px-3 sm:px-5 backdrop-blur-md">
+        {/* Brand & Mobile Toggle */}
+        <div className="flex items-center gap-2 sm:gap-3">
+          <button
+            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+            className="md:hidden inline-flex h-8 w-8 items-center justify-center rounded-md border border-white/[0.08] bg-white/[0.03] text-slate-300 hover:text-white"
+            title="Mở danh sách bài học"
+          >
+            <Menu className="h-4 w-4" />
+          </button>
+
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-amber-500 to-orange-600 text-slate-950 shadow-md shadow-amber-500/10 flex-shrink-0">
+            <Cloud className="h-4 w-4 stroke-[2.5]" />
+          </div>
+          <div className="flex flex-col overflow-hidden">
+            <div className="flex items-center gap-1.5">
+              <span className="font-bold text-xs tracking-tight text-white whitespace-nowrap">AWS SAA-C03</span>
+              <span className="hidden sm:inline rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-medium text-slate-400">
+                Stephane Maarek
+              </span>
+            </div>
+            <span className="text-[10px] sm:text-[11px] text-slate-400 font-medium truncate">
+              {stats.completedCount}/{stats.totalCount} bài ({stats.percentTime}%)
+            </span>
+          </div>
+        </div>
+
+        {/* Global Progress Metrics (Desktop & Tablet) */}
+        <div className="hidden lg:flex items-center gap-4 max-w-md flex-1 mx-8">
+          <div className="flex-1 flex flex-col gap-1">
+            <div className="flex justify-between text-[11px] font-medium">
+              <span className="text-slate-400">
+                Đã học <span className="font-mono text-slate-200 font-semibold">{stats.watchedDurationFormatted}</span> / {stats.totalDurationFormatted}
+              </span>
+              <span className="font-mono text-amber-400 font-semibold">{stats.percentTime}%</span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-amber-500 to-emerald-400 transition-all duration-300 ease-out"
+                style={{ width: `${stats.percentTime}%` }}
+              />
+            </div>
+          </div>
+          <div className="flex flex-col items-end border-l border-white/[0.08] pl-3">
+            <span className="font-mono text-xs font-semibold text-slate-200">
+              {stats.completedCount}/{stats.totalCount}
+            </span>
+            <span className="text-[10px] text-slate-400">bài hoàn thành</span>
+          </div>
+        </div>
+
+        {/* Header Actions */}
+        <div className="flex items-center gap-1.5 sm:gap-2">
+          {course.mainSlide && (
+            <a
+              href={`/media?path=${encodeURIComponent(course.mainSlide)}`}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-white/[0.03] px-2 sm:px-2.5 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:border-white/[0.15] hover:bg-white/[0.08] hover:text-white"
+            >
+              <FileText className="h-3.5 w-3.5 text-amber-400" />
+              <span className="hidden md:inline">Slides v49</span>
+            </a>
+          )}
+          <a
+            href="/api/export-notes"
+            target="_blank"
+            className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-white/[0.03] px-2 sm:px-2.5 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:border-white/[0.15] hover:bg-white/[0.08] hover:text-white"
+            title="Xuất ghi chú ra file Markdown"
+          >
+            <Download className="h-3.5 w-3.5 text-emerald-400" />
+            <span className="hidden md:inline">Xuất Note</span>
+          </a>
+          <button
+            onClick={() => setShowShortcutsModal(true)}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-white/[0.08] bg-white/[0.03] text-slate-400 transition-colors hover:border-white/[0.15] hover:bg-white/[0.08] hover:text-white"
+            title="Phím tắt nhanh"
+          >
+            <Keyboard className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </header>
+
+      {/* BODY */}
+      <div className="flex flex-1 overflow-hidden relative">
+        {/* MOBILE BACKDROP OVERLAY */}
+        {mobileMenuOpen && (
+          <div
+            onClick={() => setMobileMenuOpen(false)}
+            className="fixed inset-0 z-30 bg-black/70 backdrop-blur-sm md:hidden"
+          />
+        )}
+
+        {/* SIDEBAR (Desktop Drawer + Mobile Slide-over) */}
+        <aside
+          className={`
+            fixed inset-y-0 left-0 z-40 w-80 sm:w-96 transform transition-transform duration-200 ease-in-out md:relative md:translate-x-0 md:flex md:w-96 flex-shrink-0 flex-col border-r border-white/[0.08] bg-[#0B101D]
+            ${mobileMenuOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full md:translate-x-0'}
+          `}
+        >
+          {/* Mobile Header Inside Sidebar */}
+          <div className="md:hidden flex items-center justify-between p-3 border-b border-white/[0.08] bg-[#0E1526]">
+            <span className="font-bold text-xs text-slate-200">Danh Sách 33 Chương</span>
+            <button
+              onClick={() => setMobileMenuOpen(false)}
+              className="p-1 rounded text-slate-400 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          {/* Search & Filter Bar */}
+          <div className="border-b border-white/[0.08] p-3 space-y-2 bg-[#0E1526]/50">
+            {/* Search Scope Switcher */}
+            <div className="grid grid-cols-2 gap-1 rounded-md bg-[#070A12] p-0.5 border border-white/[0.06]">
+              <button
+                onClick={() => setSearchMode('lessons')}
+                className={`flex items-center justify-center gap-1.5 rounded py-1 text-[11px] font-medium transition-all ${
+                  searchMode === 'lessons'
+                    ? 'bg-amber-500 text-slate-950 font-bold shadow-sm'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <BookOpen className="h-3 w-3" />
+                <span>Bài học ({allLessons.length})</span>
+              </button>
+              <button
+                onClick={() => setSearchMode('subtitles')}
+                className={`flex items-center justify-center gap-1.5 rounded py-1 text-[11px] font-medium transition-all ${
+                  searchMode === 'subtitles'
+                    ? 'bg-sky-500 text-slate-950 font-bold shadow-sm'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Sparkles className="h-3 w-3" />
+                <span>Lời thoại (ES)</span>
+              </button>
+            </div>
+
+            {/* Search Input */}
+            <div className="relative">
+              <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={searchQuery}
+                onChange={e => setSearchQuery(e.target.value)}
+                placeholder={
+                  searchMode === 'subtitles'
+                    ? 'Tìm từ khóa trong lời thoại (Glacier, SQS)...'
+                    : 'Tìm bài học...'
+                }
+                className="w-full rounded-md border border-white/[0.08] bg-[#070A12] py-1.5 pl-8 pr-8 text-xs text-slate-200 placeholder-slate-500 outline-none transition-all focus:border-amber-500/80 focus:ring-1 focus:ring-amber-500/50"
+              />
+              {searchQuery ? (
+                <button
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              ) : null}
+            </div>
+
+            {/* Filter Pills based on Search Mode */}
+            {searchMode === 'lessons' ? (
+              <div className="grid grid-cols-3 gap-1 rounded-md bg-[#070A12] p-0.5 border border-white/[0.06]">
+                {(['all', 'uncompleted', 'completed'] as const).map(f => (
+                  <button
+                    key={f}
+                    onClick={() => setFilter(f)}
+                    className={`rounded py-1 text-[11px] font-medium transition-all ${
+                      filter === f
+                        ? 'bg-amber-500 text-slate-950 font-semibold shadow-sm'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {f === 'all' && 'Tất cả'}
+                    {f === 'uncompleted' && 'Chưa học'}
+                    {f === 'completed' && 'Đã học'}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="flex items-center justify-between gap-1 text-[11px]">
+                <span className="text-slate-500 text-[10px]">Ngôn ngữ:</span>
+                <div className="flex items-center gap-1 rounded bg-[#070A12] p-0.5 border border-white/[0.06]">
+                  {(['all', 'vi', 'en'] as const).map(l => (
+                    <button
+                      key={l}
+                      onClick={() => setSubLangFilter(l)}
+                      className={`rounded px-2 py-0.5 font-mono text-[10px] font-medium transition-all ${
+                        subLangFilter === l
+                          ? 'bg-sky-500 text-slate-950 font-bold'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {l === 'all' ? 'Tất cả' : l.toUpperCase()}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Section & Lesson Tree OR Subtitle Search Results */}
+          <div className="flex-1 overflow-y-auto pb-10">
+            {searchMode === 'subtitles' ? (
+              <div className="p-3 space-y-2.5">
+                {isSearchingSubtitles ? (
+                  <div className="flex flex-col items-center justify-center py-8 text-slate-500 text-xs gap-2">
+                    <div className="h-4 w-4 animate-spin rounded-full border-2 border-sky-500 border-t-transparent" />
+                    <span>Đang tìm kiếm trong 6,600+ đoạn lời thoại...</span>
+                  </div>
+                ) : !searchQuery.trim() ? (
+                  <div className="rounded-lg border border-white/[0.04] bg-[#0E1526]/40 p-4 text-center text-xs text-slate-400 space-y-2">
+                    <Sparkles className="h-5 w-5 text-sky-400 mx-auto" />
+                    <p className="font-medium text-slate-200">Tìm kiếm chính xác bằng Elasticsearch</p>
+                    <p className="text-[11px] text-slate-400 leading-relaxed">
+                      Nhập bất kỳ thuật ngữ AWS nào (VD: <span className="font-mono text-amber-400">Glacier</span>, <span className="font-mono text-amber-400">Dead Letter Queue</span>, <span className="font-mono text-amber-400">Aurora Global</span>...) để nhảy ngay đến giây thầy giảng giải từ đó.
+                    </p>
+                  </div>
+                ) : subtitleResults.length === 0 ? (
+                  <div className="py-8 text-center text-xs text-slate-500">
+                    Không tìm thấy đoạn phụ đề nào chứa "{searchQuery}".
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex items-center justify-between text-[11px] text-slate-400 px-1">
+                      <span>Tìm thấy <strong className="text-sky-400">{subtitleResults.length}</strong> kết quả</span>
+                      <span className="text-[10px] text-slate-500">Click để tua video</span>
+                    </div>
+                    {subtitleResults.map(hit => (
+                      <div
+                        key={hit.id}
+                        onClick={() => handleSelectSubtitleHit(hit)}
+                        className="cursor-pointer rounded-lg border border-white/[0.06] bg-[#0E1526]/70 p-2.5 transition-all hover:border-sky-500/50 hover:bg-[#131C33] group"
+                      >
+                        <div className="flex items-center justify-between gap-1 mb-1.5">
+                          <span className="truncate text-xs font-semibold text-slate-200 group-hover:text-sky-300" title={hit.lessonTitle}>
+                            {hit.lessonTitle}
+                          </span>
+                          <div className="flex items-center gap-1 flex-shrink-0">
+                            <span className={`rounded px-1.5 py-0.2 font-mono text-[9px] font-bold ${
+                              hit.lang === 'vi' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
+                            }`}>
+                              {hit.lang.toUpperCase()}
+                            </span>
+                            <span className="flex items-center gap-0.5 rounded bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-amber-400 border border-amber-500/20">
+                              <Clock className="h-2.5 w-2.5" />
+                              {hit.timestampStr}
+                            </span>
+                          </div>
+                        </div>
+                        <p
+                          className="text-[11px] leading-relaxed text-slate-300 line-clamp-3 bg-black/20 p-1.5 rounded border border-white/[0.03]"
+                          dangerouslySetInnerHTML={{ __html: hit.snippet }}
+                        />
+                        <div className="mt-1.5 flex items-center justify-between text-[10px] text-slate-500">
+                          <span className="truncate max-w-[180px]">{hit.sectionTitle}</span>
+                          <span className="text-sky-400/90 font-medium group-hover:translate-x-0.5 transition-transform">Phát @ {hit.timestampStr} →</span>
+                        </div>
+                      </div>
+                    ))}
+                  </>
+                )}
+              </div>
+            ) : (
+              <div className="divide-y divide-white/[0.04]">
+                {/* Quick Hint to switch to subtitle search if user typed something */}
+                {searchQuery.trim().length >= 2 && (
+                  <div className="p-2.5 bg-sky-950/20 border-b border-sky-500/20 flex items-center justify-between text-[11px]">
+                    <span className="text-slate-300 truncate">
+                      Tìm "<strong className="text-sky-400">{searchQuery}</strong>" trong phụ đề?
+                    </span>
+                    <button
+                      onClick={() => setSearchMode('subtitles')}
+                      className="ml-2 flex-shrink-0 rounded bg-sky-500 px-2 py-0.5 font-semibold text-slate-950 hover:bg-sky-400 transition-colors"
+                    >
+                      Tìm bằng ES →
+                    </button>
+                  </div>
+                )}
+            {course.sections.map((sec, sIdx) => {
+              const q = searchQuery.toLowerCase().trim();
+              let secCompleted = 0;
+              const filteredLessons = sec.lessons.filter(l => {
+                const isDone = !!progress.completed[l.id];
+                if (isDone) secCompleted++;
+                if (filter === 'completed' && !isDone) return false;
+                if (filter === 'uncompleted' && isDone) return false;
+                if (q) {
+                  return (
+                    l.title.toLowerCase().includes(q) || sec.title.toLowerCase().includes(q)
+                  );
+                }
+                return true;
+              });
+
+              if (filteredLessons.length === 0 && q) return null;
+
+              const isExpanded = !!expandedSections[sec.id];
+              const isAllDone = sec.lessons.length > 0 && secCompleted === sec.lessons.length;
+              const secDur = formatDuration(sec.duration || 0, 'long');
+
+              return (
+                <div key={sec.id} className="group">
+                  {/* Section Title Header */}
+                  <div
+                    onClick={() =>
+                      setExpandedSections(prev => ({ ...prev, [sec.id]: !prev[sec.id] }))
+                    }
+                    className="flex cursor-pointer items-center justify-between px-3.5 py-2.5 transition-colors hover:bg-white/[0.03]"
+                  >
+                    <div className="flex items-center gap-2 overflow-hidden flex-1">
+                      {isExpanded ? (
+                        <ChevronDown className="h-3.5 w-3.5 flex-shrink-0 text-slate-500" />
+                      ) : (
+                        <ChevronRight className="h-3.5 w-3.5 flex-shrink-0 text-slate-500" />
+                      )}
+                      <span className="font-mono text-xs font-semibold text-amber-500/90">
+                        {String(sIdx + 1).padStart(2, '0')}
+                      </span>
+                      <span className="truncate text-xs font-medium text-slate-200" title={sec.title}>
+                        {sec.title}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 flex-shrink-0 ml-2">
+                      <span className="font-mono text-[10px] text-slate-500">
+                        {secDur}
+                      </span>
+                      <span
+                        className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                          isAllDone
+                            ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/20'
+                            : 'bg-white/[0.04] text-slate-400'
+                        }`}
+                      >
+                        {secCompleted}/{sec.lessons.length}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Section Lessons */}
+                  {isExpanded && (
+                    <div className="bg-[#070A12]/80 divide-y divide-white/[0.02]">
+                      {filteredLessons.map(lesson => {
+                        const isDone = !!progress.completed[lesson.id];
+                        const isActive = currentLesson?.id === lesson.id;
+                        const lessonHasSub = lesson.subtitles && lesson.subtitles.length > 0;
+
+                        let TypeIcon = Play;
+                        if (lesson.type === 'quiz') TypeIcon = BookOpen;
+                        else if (lesson.type === 'slide') TypeIcon = FileText;
+                        else if (lesson.type === 'link') TypeIcon = ExternalLink;
+                        else if (lesson.type === 'reading') TypeIcon = FileCode;
+
+                        return (
+                          <div
+                            key={lesson.id}
+                            onClick={() => handleSelectLesson(lesson)}
+                            className={`flex cursor-pointer items-center justify-between gap-2.5 px-4 py-2 text-xs transition-colors ${
+                              isActive
+                                ? 'bg-amber-500/[0.08] text-amber-300 font-medium border-l-2 border-amber-500'
+                                : 'text-slate-400 hover:bg-white/[0.03] hover:text-slate-200'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2.5 overflow-hidden flex-1">
+                              <button
+                                onClick={e => toggleComplete(lesson.id, e)}
+                                className={`flex-shrink-0 transition-colors ${
+                                  isDone ? 'text-emerald-400' : 'text-slate-600 hover:text-slate-400'
+                                }`}
+                                title={isDone ? 'Đã hoàn thành' : 'Đánh dấu đã học'}
+                              >
+                                {isDone ? (
+                                  <CheckSquare className="h-3.5 w-3.5" />
+                                ) : (
+                                  <Square className="h-3.5 w-3.5" />
+                                )}
+                              </button>
+                              <TypeIcon
+                                className={`h-3.5 w-3.5 flex-shrink-0 ${
+                                  isActive ? 'text-amber-400' : 'text-slate-500'
+                                }`}
+                              />
+                              <span className="truncate" title={lesson.title}>
+                                {lesson.title}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 flex-shrink-0">
+                              {lessonHasSub && (
+                                <span className="rounded bg-sky-500/10 border border-sky-500/20 px-1 py-0.2 text-[9px] font-semibold text-sky-400 font-mono">
+                                  CC
+                                </span>
+                              )}
+                              {lesson.duration ? (
+                                <span className="font-mono text-[10px] text-slate-500">
+                                  {formatDuration(lesson.duration, 'short')}
+                                </span>
+                              ) : null}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+              </div>
+            )}
+          </div>
+        </aside>
+
+        {/* MAIN STAGE */}
+        <main className="flex flex-1 flex-col overflow-hidden bg-[#070A12]">
+          {/* Lesson Header Ribbon */}
+          <div className="flex h-12 flex-shrink-0 items-center justify-between border-b border-white/[0.08] bg-[#0B101D] px-3 sm:px-5">
+            <div className="flex items-center gap-2 overflow-hidden flex-1 mr-2">
+              <span className="hidden sm:inline rounded bg-amber-500/10 border border-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-400 uppercase">
+                {currentSection?.folderName.split(' - ')[0] || 'AWS'}
+              </span>
+              <span className="hidden sm:inline text-slate-500 text-xs">/</span>
+              <span className="truncate text-xs font-semibold text-slate-200">
+                {currentLesson?.title || 'Chọn bài học để bắt đầu'}
+              </span>
+              {currentLesson?.duration ? (
+                <span className="hidden md:inline font-mono text-[11px] text-slate-500 ml-1">
+                  ({formatDuration(currentLesson.duration, 'short')})
+                </span>
+              ) : null}
+            </div>
+
+            {/* Nav Controls */}
+            <div className="flex items-center gap-1.5 flex-shrink-0">
+              <button
+                onClick={() => navigateLesson(-1)}
+                className="inline-flex items-center gap-1 rounded border border-white/[0.08] bg-white/[0.02] px-2 sm:px-2.5 py-1 text-xs font-medium text-slate-300 transition-colors hover:bg-white/[0.08] hover:text-white"
+                title="Bài trước (Phím P)"
+              >
+                <SkipBack className="h-3 w-3" />
+                <span className="hidden sm:inline">Trước</span>
+              </button>
+
+              {currentLesson && (
+                <button
+                  onClick={() => toggleComplete(currentLesson.id)}
+                  className={`inline-flex items-center gap-1.5 rounded border px-2.5 sm:px-3 py-1 text-xs font-medium transition-all ${
+                    isCurrentDone
+                      ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25'
+                      : 'border-white/[0.1] bg-white/[0.04] text-slate-300 hover:bg-white/[0.08] hover:text-white'
+                  }`}
+                  title="Đánh dấu đã học (Phím C)"
+                >
+                  <Check className="h-3 w-3" />
+                  <span>{isCurrentDone ? 'Đã học' : 'Đánh dấu'}</span>
+                </button>
+              )}
+
+              <button
+                onClick={() => navigateLesson(1)}
+                className="inline-flex items-center gap-1 rounded bg-amber-500 px-2.5 sm:px-3 py-1 text-xs font-semibold text-slate-950 transition-colors hover:bg-amber-400"
+                title="Bài tiếp theo (Phím N)"
+              >
+                <span>Tiếp</span>
+                <SkipForward className="h-3 w-3" />
+              </button>
+            </div>
+          </div>
+
+          {/* Sub Toolbar: Speed, Subtitle & Auto-advance (Horizontal scrollable on mobile) */}
+          <div className="flex h-9 flex-shrink-0 items-center justify-between border-b border-white/[0.06] bg-[#090D16] px-3 sm:px-5 text-xs text-slate-400 overflow-x-auto">
+            <div className="flex items-center gap-3 sm:gap-5 flex-shrink-0">
+              {/* Speed Selector */}
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] text-slate-500 font-medium">Tốc độ:</span>
+                <div className="flex items-center gap-0.5 rounded bg-white/[0.03] p-0.5 border border-white/[0.06]">
+                  {[0.75, 1.0, 1.25, 1.5, 1.75, 2.0].map(spd => (
+                    <button
+                      key={spd}
+                      onClick={() => setPlaybackSpeed(spd)}
+                      className={`rounded px-1.5 py-0.2 font-mono text-[10px] font-medium transition-all ${
+                        progress.playbackRate === spd
+                          ? 'bg-amber-500 text-slate-950 font-bold'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {spd}x
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Subtitle Selector */}
+              {currentLesson?.type === 'video' && (
+                <div className="flex items-center gap-1.5 border-l border-white/[0.08] pl-3 sm:pl-4">
+                  <span className="text-[11px] text-slate-500 font-medium">Sub:</span>
+                  <div className="flex items-center gap-0.5 rounded bg-white/[0.03] p-0.5 border border-white/[0.06]">
+                    <button
+                      onClick={() => setSubtitleLanguage('vi')}
+                      className={`rounded px-1.5 sm:px-2 py-0.2 text-[10px] font-medium transition-all ${
+                        progress.subtitleLanguage === 'vi'
+                          ? 'bg-sky-500 text-slate-950 font-bold shadow-sm'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      VI
+                    </button>
+                    <button
+                      onClick={() => setSubtitleLanguage('en')}
+                      className={`rounded px-1.5 sm:px-2 py-0.2 text-[10px] font-medium transition-all ${
+                        progress.subtitleLanguage === 'en'
+                          ? 'bg-sky-500 text-slate-950 font-bold shadow-sm'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      EN
+                    </button>
+                    <button
+                      onClick={() => setSubtitleLanguage('off')}
+                      className={`rounded px-1.5 py-0.2 text-[10px] font-medium transition-all ${
+                        progress.subtitleLanguage === 'off'
+                          ? 'bg-white/[0.1] text-slate-200'
+                          : 'text-slate-500 hover:text-slate-400'
+                      }`}
+                    >
+                      Tắt
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <label className="hidden sm:flex items-center gap-1.5 cursor-pointer select-none text-[11px] text-slate-400 hover:text-slate-300 flex-shrink-0 ml-2">
+              <input
+                type="checkbox"
+                checked={!!progress.autoAdvance}
+                onChange={toggleAutoAdvance}
+                className="h-3 w-3 rounded border-white/[0.1] bg-white/[0.05] accent-amber-500"
+              />
+              <span>Tự chuyển bài</span>
+            </label>
+          </div>
+
+          {/* Video Player / Document Viewport */}
+          <div
+            ref={skinWrapperRef}
+            className="relative flex flex-1 min-h-0 items-center justify-center bg-black overflow-hidden"
+            onDragOver={e => e.preventDefault()}
+            onDrop={handleDropSrt}
+          >
+            {currentLesson?.type === 'video' ? (
+              <VideoPlayer key={currentLesson.id}>
+                <VideoSkin className="aws-vjs-skin">
+                  <Video
+                    ref={videoRef}
+                    src={`/media?path=${encodeURIComponent(currentLesson.relativePath)}`}
+                    playsInline
+                    crossOrigin="anonymous"
+                    onLoadedMetadata={handleLoadedMetadata}
+                    onRateChange={handlePlayerRateChange}
+                    onSeeked={handleSeeked}
+                    onPause={handlePause}
+                    onTimeUpdate={handleTimeUpdate}
+                    onEnded={handleEnded}
+                  >
+                    {currentLesson.subtitles?.map(sub => (
+                      <track
+                        key={sub.lang}
+                        kind="subtitles"
+                        src={`/api/subtitle?path=${encodeURIComponent(sub.path)}`}
+                        srcLang={sub.lang}
+                        label={sub.label}
+                        default={progress.subtitleLanguage === sub.lang}
+                      />
+                    ))}
+
+                    {customSubUrl && (
+                      <track
+                        kind="subtitles"
+                        src={customSubUrl}
+                        srcLang="custom"
+                        label="Custom Sub"
+                        default
+                      />
+                    )}
+                  </Video>
+                </VideoSkin>
+              </VideoPlayer>
+            ) : currentLesson?.type === 'quiz' || currentLesson?.type === 'reading' ? (
+              <iframe
+                src={`/media?path=${encodeURIComponent(currentLesson.relativePath)}`}
+                className="h-full w-full border-none bg-[#090D16]"
+                sandbox="allow-scripts allow-same-origin allow-forms"
+                title={currentLesson.title}
+              />
+            ) : currentLesson?.type === 'link' ? (
+              <div className="flex flex-col items-center gap-3 rounded-xl border border-white/[0.08] bg-[#0E1526] p-6 text-center max-w-sm m-4">
+                <ExternalLink className="h-10 w-10 text-amber-500" />
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-100">{currentLesson.title}</h3>
+                  <p className="mt-1 text-xs text-slate-400">Tài liệu tham khảo liên kết ngoài</p>
+                </div>
+                <a
+                  href={currentLesson.targetUrl || '#'}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="mt-2 inline-flex items-center gap-1.5 rounded bg-amber-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-amber-400"
+                >
+                  <span>Mở liên kết</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              </div>
+            ) : (
+              <div className="text-center text-slate-500 text-xs">
+                Chọn bài học từ danh sách bên trái để bắt đầu
+              </div>
+            )}
+          </div>
+
+          {/* Bottom Tabs (Notes & Shortcuts) */}
+          <div className="flex h-44 sm:h-52 flex-shrink-0 flex-col border-t border-white/[0.08] bg-[#0B101D]">
+            <div className="flex items-center justify-between border-b border-white/[0.06] bg-[#0E1526]/40 px-3 sm:px-5">
+              <div className="flex gap-4">
+                <button
+                  onClick={() => setActiveTab('notes')}
+                  className={`flex items-center gap-1.5 border-b-2 py-2 text-xs font-medium transition-colors ${
+                    activeTab === 'notes'
+                      ? 'border-amber-500 text-amber-400'
+                      : 'border-transparent text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <StickyNote className="h-3.5 w-3.5" />
+                  <span>Ghi Chú</span>
+                </button>
+                <button
+                  onClick={() => setActiveTab('shortcuts')}
+                  className={`flex items-center gap-1.5 border-b-2 py-2 text-xs font-medium transition-colors ${
+                    activeTab === 'shortcuts'
+                      ? 'border-amber-500 text-amber-400'
+                      : 'border-transparent text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <Command className="h-3.5 w-3.5" />
+                  <span>Phím Tắt</span>
+                </button>
+              </div>
+
+              {activeTab === 'notes' && (
+                <div className="flex items-center gap-2 sm:gap-3">
+                  <button
+                    onClick={insertTimestamp}
+                    className="inline-flex items-center gap-1 rounded border border-white/[0.08] bg-white/[0.03] px-2 py-1 text-[10px] sm:text-[11px] font-medium text-slate-300 transition-colors hover:bg-white/[0.08] hover:text-white"
+                  >
+                    <Clock className="h-3 w-3 text-amber-400" />
+                    <span>+ [mm:ss]</span>
+                  </button>
+                  <span
+                    className={`font-mono text-[10px] ${
+                      saveStatus === 'saving' ? 'text-amber-400' : 'text-emerald-400'
+                    }`}
+                  >
+                    {saveStatus === 'saving' ? '● Lưu...' : '✓ Đã lưu'}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <div className="flex-1 p-2 sm:p-3 overflow-hidden">
+              {activeTab === 'notes' ? (
+                <textarea
+                  ref={notesTextareaRef}
+                  value={currentLesson ? progress.notes[currentLesson.id] || '' : ''}
+                  onChange={e => handleNoteChange(e.target.value)}
+                  onClick={handleNoteClick}
+                  placeholder="Ghi chép bài học... (Click mốc [mm:ss] để tua)"
+                  className="h-full w-full resize-none rounded border border-white/[0.08] bg-[#070A12] p-2.5 sm:p-3 font-mono text-xs leading-relaxed text-slate-200 placeholder-slate-600 outline-none transition-colors focus:border-amber-500/80"
+                />
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-300 overflow-y-auto pr-2">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between rounded bg-[#070A12] p-2 border border-white/[0.04]">
+                      <span>Phát / Tạm dừng video</span>
+                      <kbd className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-amber-400 text-[10px]">
+                        Space / K
+                      </kbd>
+                    </div>
+                    <div className="flex items-center justify-between rounded bg-[#070A12] p-2 border border-white/[0.04]">
+                      <span>Tua lại / Tua tới 5s</span>
+                      <kbd className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-amber-400 text-[10px]">
+                        ← / →
+                      </kbd>
+                    </div>
+                    <div className="flex items-center justify-between rounded bg-[#070A12] p-2 border border-white/[0.04]">
+                      <span>Đánh dấu Đã học / Chưa học</span>
+                      <kbd className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-amber-400 text-[10px]">
+                        C
+                      </kbd>
+                    </div>
+                  </div>
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between rounded bg-[#070A12] p-2 border border-white/[0.04]">
+                      <span>Đổi phụ đề (Vi / En / Tắt)</span>
+                      <kbd className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-amber-400 text-[10px]">
+                        S
+                      </kbd>
+                    </div>
+                    <div className="flex items-center justify-between rounded bg-[#070A12] p-2 border border-white/[0.04]">
+                      <span>Bài kế tiếp / Bài trước</span>
+                      <kbd className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-amber-400 text-[10px]">
+                        N / P
+                      </kbd>
+                    </div>
+                    <div className="flex items-center justify-between rounded bg-[#070A12] p-2 border border-white/[0.04]">
+                      <span>Bật / Tắt Toàn màn hình</span>
+                      <kbd className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-amber-400 text-[10px]">
+                        F
+                      </kbd>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </main>
+      </div>
+
+      {/* TOAST NOTIFICATION */}
+      {toastMsg && (
+        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-lg border border-white/[0.1] bg-[#0E1526] px-3.5 py-2 text-xs font-medium text-slate-200 shadow-xl shadow-black/80">
+          <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+          <span>{toastMsg}</span>
+        </div>
+      )}
+
+      {/* SHORTCUTS MODAL */}
+      {showShortcutsModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+          <div className="w-full max-w-sm rounded-xl border border-white/[0.1] bg-[#0E1526] p-5 shadow-2xl">
+            <div className="flex items-center justify-between pb-3 border-b border-white/[0.08]">
+              <div className="flex items-center gap-2 font-semibold text-xs text-slate-100">
+                <Command className="h-4 w-4 text-amber-500" />
+                <span>Bảng Phím Tắt Nhanh</span>
+              </div>
+              <button
+                onClick={() => setShowShortcutsModal(false)}
+                className="text-slate-400 hover:text-slate-200"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="mt-3 space-y-2 text-xs text-slate-300">
+              <div className="flex items-center justify-between py-1 border-b border-white/[0.04]">
+                <span>Phát / Tạm dừng</span>
+                <kbd className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-amber-400 text-[10px]">
+                  Space / K
+                </kbd>
+              </div>
+              <div className="flex items-center justify-between py-1 border-b border-white/[0.04]">
+                <span>Tua lại / Tua tới 5s</span>
+                <kbd className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-amber-400 text-[10px]">
+                  ← / →
+                </kbd>
+              </div>
+              <div className="flex items-center justify-between py-1 border-b border-white/[0.04]">
+                <span>Đổi phụ đề</span>
+                <kbd className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-amber-400 text-[10px]">S</kbd>
+              </div>
+              <div className="flex items-center justify-between py-1 border-b border-white/[0.04]">
+                <span>Đánh dấu hoàn thành</span>
+                <kbd className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-amber-400 text-[10px]">C</kbd>
+              </div>
+              <div className="flex items-center justify-between py-1 border-b border-white/[0.04]">
+                <span>Bài tiếp theo / trước</span>
+                <kbd className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-amber-400 text-[10px]">N / P</kbd>
+              </div>
+              <div className="flex items-center justify-between py-1">
+                <span>Tìm kiếm bài học</span>
+                <kbd className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-amber-400 text-[10px]">/</kbd>
+              </div>
+            </div>
+            <div className="mt-5 flex justify-end">
+              <button
+                onClick={() => setShowShortcutsModal(false)}
+                className="rounded bg-amber-500 px-3.5 py-1 text-xs font-semibold text-slate-950 hover:bg-amber-400"
+              >
+                Đóng
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
