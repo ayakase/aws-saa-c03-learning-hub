@@ -67,7 +67,7 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [filter, setFilter] = useState<'all' | 'uncompleted' | 'completed'>('all');
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({});
-  const [activeTab, setActiveTab] = useState<'notes' | 'shortcuts'>('notes');
+  const [notesOpen, setNotesOpen] = useState(false);
   const [saveStatus, setSaveStatus] = useState<'saved' | 'saving'>('saved');
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -412,17 +412,6 @@ export default function App() {
     };
   }, [currentLesson]);
 
-  const setPlaybackSpeed = (speed: number) => {
-    if (videoRef.current) {
-      videoRef.current.playbackRate = speed;
-    }
-    setProgress(prev => {
-      const updated = { ...prev, playbackRate: speed };
-      saveProgressToBackend(updated);
-      return updated;
-    });
-  };
-
   const toggleAutoAdvance = () => {
     setProgress(prev => {
       const updated = { ...prev, autoAdvance: !prev.autoAdvance };
@@ -583,6 +572,10 @@ export default function App() {
         const cur = progress.subtitleLanguage || 'vi';
         const next = cur === 'vi' ? 'en' : (cur === 'en' ? 'off' : 'vi');
         setSubtitleLanguage(next);
+      } else if (e.key === 'g' || e.key === 'G') {
+        e.preventDefault();
+        e.stopPropagation();
+        setNotesOpen(prev => !prev);
       } else if (e.key === '/' || ((e.metaKey || e.ctrlKey) && e.key === 'k')) {
         e.preventDefault();
         e.stopPropagation();
@@ -1049,7 +1042,7 @@ export default function App() {
         </aside>
 
         {/* MAIN STAGE */}
-        <main className="flex flex-1 flex-col overflow-hidden bg-[#070A12]">
+        <main className="flex flex-1 flex-col min-w-0 overflow-hidden bg-[#070A12]">
           {/* Lesson Header Ribbon */}
           <div className="flex h-12 flex-shrink-0 items-center justify-between border-b border-white/[0.08] bg-[#0B101D] px-3 sm:px-5">
             <div className="flex items-center gap-2 overflow-hidden flex-1 mr-2">
@@ -1067,8 +1060,41 @@ export default function App() {
               ) : null}
             </div>
 
-            {/* Nav Controls */}
+            {/* Nav & Tools Controls */}
             <div className="flex items-center gap-1.5 flex-shrink-0">
+              <button
+                onClick={toggleAutoAdvance}
+                className={`hidden md:inline-flex items-center gap-1.5 rounded border px-2 py-1 text-[11px] font-medium transition-colors ${
+                  progress.autoAdvance
+                    ? 'border-amber-500/30 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
+                    : 'border-white/[0.08] bg-white/[0.02] text-slate-400 hover:text-slate-200'
+                }`}
+                title="Tự động chuyển sang bài kế tiếp khi xem xong"
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    progress.autoAdvance ? 'bg-amber-400' : 'bg-slate-600'
+                  }`}
+                />
+                <span>Tự chuyển</span>
+              </button>
+
+              <button
+                onClick={() => setNotesOpen(prev => !prev)}
+                className={`relative inline-flex items-center gap-1.5 rounded border px-2 sm:px-2.5 py-1 text-xs font-medium transition-colors ${
+                  notesOpen
+                    ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                    : 'border-white/[0.08] bg-white/[0.02] text-slate-300 hover:bg-white/[0.08] hover:text-white'
+                }`}
+                title="Mở / Đóng Ghi chú (Phím G)"
+              >
+                <StickyNote className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Ghi chú</span>
+                {currentLesson && (progress.notes[currentLesson.id] || '').trim().length > 0 && (
+                  <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+                )}
+              </button>
+
               <button
                 onClick={() => navigateLesson(-1)}
                 className="inline-flex items-center gap-1 rounded border border-white/[0.08] bg-white/[0.02] px-2 sm:px-2.5 py-1 text-xs font-medium text-slate-300 transition-colors hover:bg-white/[0.08] hover:text-white"
@@ -1104,259 +1130,142 @@ export default function App() {
             </div>
           </div>
 
-          {/* Sub Toolbar: Speed, Subtitle & Auto-advance (Horizontal scrollable on mobile) */}
-          <div className="flex h-9 flex-shrink-0 items-center justify-between border-b border-white/[0.06] bg-[#090D16] px-3 sm:px-5 text-xs text-slate-400 overflow-x-auto">
-            <div className="flex items-center gap-3 sm:gap-5 flex-shrink-0">
-              {/* Speed Selector */}
-              <div className="flex items-center gap-1.5">
-                <span className="text-[11px] text-slate-500 font-medium">Tốc độ:</span>
-                <div className="flex items-center gap-0.5 rounded bg-white/[0.03] p-0.5 border border-white/[0.06]">
-                  {[0.75, 1.0, 1.25, 1.5, 1.75, 2.0].map(spd => (
-                    <button
-                      key={spd}
-                      onClick={() => setPlaybackSpeed(spd)}
-                      className={`rounded px-1.5 py-0.2 font-mono text-[10px] font-medium transition-all ${
-                        progress.playbackRate === spd
-                          ? 'bg-amber-500 text-slate-950 font-bold'
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      {spd}x
-                    </button>
-                  ))}
+          {/* Stage + Collapsible Notes Side Panel */}
+          <div className="relative flex flex-1 min-h-0 overflow-hidden">
+            {/* Video Player / Document Viewport */}
+            <div
+              className="relative flex-1 min-w-0 min-h-0 bg-black flex items-center justify-center overflow-hidden"
+              onDragOver={e => e.preventDefault()}
+              onDrop={handleDropSrt}
+            >
+              {currentLesson?.type === 'video' ? (
+                <div ref={skinWrapperRef} className="absolute inset-0 flex items-center justify-center">
+                  <VideoPlayer key={currentLesson.id}>
+                    <VideoSkin className="aws-vjs-skin">
+                      <Video
+                        ref={videoRef}
+                        src={`/media?path=${encodeURIComponent(currentLesson.relativePath)}`}
+                        playsInline
+                        crossOrigin="anonymous"
+                        onLoadedMetadata={handleLoadedMetadata}
+                        onRateChange={handlePlayerRateChange}
+                        onSeeked={handleSeeked}
+                        onPause={handlePause}
+                        onTimeUpdate={handleTimeUpdate}
+                        onEnded={handleEnded}
+                      >
+                        {currentLesson.subtitles?.map(sub => (
+                          <track
+                            key={sub.lang}
+                            kind="subtitles"
+                            src={`/api/subtitle?path=${encodeURIComponent(sub.path)}`}
+                            srcLang={sub.lang}
+                            label={sub.label}
+                            default={progress.subtitleLanguage === sub.lang}
+                          />
+                        ))}
+
+                        {customSubUrl && (
+                          <track
+                            kind="subtitles"
+                            src={customSubUrl}
+                            srcLang="custom"
+                            label="Custom Sub"
+                            default
+                          />
+                        )}
+                      </Video>
+                    </VideoSkin>
+                  </VideoPlayer>
                 </div>
-              </div>
-
-              {/* Subtitle Selector */}
-              {currentLesson?.type === 'video' && (
-                <div className="flex items-center gap-1.5 border-l border-white/[0.08] pl-3 sm:pl-4">
-                  <span className="text-[11px] text-slate-500 font-medium">Sub:</span>
-                  <div className="flex items-center gap-0.5 rounded bg-white/[0.03] p-0.5 border border-white/[0.06]">
-                    <button
-                      onClick={() => setSubtitleLanguage('vi')}
-                      className={`rounded px-1.5 sm:px-2 py-0.2 text-[10px] font-medium transition-all ${
-                        progress.subtitleLanguage === 'vi'
-                          ? 'bg-sky-500 text-slate-950 font-bold shadow-sm'
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      VI
-                    </button>
-                    <button
-                      onClick={() => setSubtitleLanguage('en')}
-                      className={`rounded px-1.5 sm:px-2 py-0.2 text-[10px] font-medium transition-all ${
-                        progress.subtitleLanguage === 'en'
-                          ? 'bg-sky-500 text-slate-950 font-bold shadow-sm'
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      EN
-                    </button>
-                    <button
-                      onClick={() => setSubtitleLanguage('off')}
-                      className={`rounded px-1.5 py-0.2 text-[10px] font-medium transition-all ${
-                        progress.subtitleLanguage === 'off'
-                          ? 'bg-white/[0.1] text-slate-200'
-                          : 'text-slate-500 hover:text-slate-400'
-                      }`}
-                    >
-                      Tắt
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <label className="hidden sm:flex items-center gap-1.5 cursor-pointer select-none text-[11px] text-slate-400 hover:text-slate-300 flex-shrink-0 ml-2">
-              <input
-                type="checkbox"
-                checked={!!progress.autoAdvance}
-                onChange={toggleAutoAdvance}
-                className="h-3 w-3 rounded border-white/[0.1] bg-white/[0.05] accent-amber-500"
-              />
-              <span>Tự chuyển bài</span>
-            </label>
-          </div>
-
-          {/* Video Player / Document Viewport */}
-          <div
-            ref={skinWrapperRef}
-            className="relative flex flex-1 min-h-0 items-center justify-center bg-black overflow-hidden"
-            onDragOver={e => e.preventDefault()}
-            onDrop={handleDropSrt}
-          >
-            {currentLesson?.type === 'video' ? (
-              <VideoPlayer key={currentLesson.id}>
-                <VideoSkin className="aws-vjs-skin">
-                  <Video
-                    ref={videoRef}
-                    src={`/media?path=${encodeURIComponent(currentLesson.relativePath)}`}
-                    playsInline
-                    crossOrigin="anonymous"
-                    onLoadedMetadata={handleLoadedMetadata}
-                    onRateChange={handlePlayerRateChange}
-                    onSeeked={handleSeeked}
-                    onPause={handlePause}
-                    onTimeUpdate={handleTimeUpdate}
-                    onEnded={handleEnded}
-                  >
-                    {currentLesson.subtitles?.map(sub => (
-                      <track
-                        key={sub.lang}
-                        kind="subtitles"
-                        src={`/api/subtitle?path=${encodeURIComponent(sub.path)}`}
-                        srcLang={sub.lang}
-                        label={sub.label}
-                        default={progress.subtitleLanguage === sub.lang}
-                      />
-                    ))}
-
-                    {customSubUrl && (
-                      <track
-                        kind="subtitles"
-                        src={customSubUrl}
-                        srcLang="custom"
-                        label="Custom Sub"
-                        default
-                      />
-                    )}
-                  </Video>
-                </VideoSkin>
-              </VideoPlayer>
-            ) : currentLesson?.type === 'quiz' || currentLesson?.type === 'reading' ? (
-              <iframe
-                src={`/media?path=${encodeURIComponent(currentLesson.relativePath)}`}
-                className="h-full w-full border-none bg-[#090D16]"
-                sandbox="allow-scripts allow-same-origin allow-forms"
-                title={currentLesson.title}
-              />
-            ) : currentLesson?.type === 'link' ? (
-              <div className="flex flex-col items-center gap-3 rounded-xl border border-white/[0.08] bg-[#0E1526] p-6 text-center max-w-sm m-4">
-                <ExternalLink className="h-10 w-10 text-amber-500" />
-                <div>
-                  <h3 className="text-sm font-semibold text-slate-100">{currentLesson.title}</h3>
-                  <p className="mt-1 text-xs text-slate-400">Tài liệu tham khảo liên kết ngoài</p>
-                </div>
-                <a
-                  href={currentLesson.targetUrl || '#'}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="mt-2 inline-flex items-center gap-1.5 rounded bg-amber-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-amber-400"
-                >
-                  <span>Mở liên kết</span>
-                  <ExternalLink className="h-3 w-3" />
-                </a>
-              </div>
-            ) : (
-              <div className="text-center text-slate-500 text-xs">
-                Chọn bài học từ danh sách bên trái để bắt đầu
-              </div>
-            )}
-          </div>
-
-          {/* Bottom Tabs (Notes & Shortcuts) */}
-          <div className="flex h-44 sm:h-52 flex-shrink-0 flex-col border-t border-white/[0.08] bg-[#0B101D]">
-            <div className="flex items-center justify-between border-b border-white/[0.06] bg-[#0E1526]/40 px-3 sm:px-5">
-              <div className="flex gap-4">
-                <button
-                  onClick={() => setActiveTab('notes')}
-                  className={`flex items-center gap-1.5 border-b-2 py-2 text-xs font-medium transition-colors ${
-                    activeTab === 'notes'
-                      ? 'border-amber-500 text-amber-400'
-                      : 'border-transparent text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  <StickyNote className="h-3.5 w-3.5" />
-                  <span>Ghi Chú</span>
-                </button>
-                <button
-                  onClick={() => setActiveTab('shortcuts')}
-                  className={`flex items-center gap-1.5 border-b-2 py-2 text-xs font-medium transition-colors ${
-                    activeTab === 'shortcuts'
-                      ? 'border-amber-500 text-amber-400'
-                      : 'border-transparent text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  <Command className="h-3.5 w-3.5" />
-                  <span>Phím Tắt</span>
-                </button>
-              </div>
-
-              {activeTab === 'notes' && (
-                <div className="flex items-center gap-2 sm:gap-3">
-                  <button
-                    onClick={insertTimestamp}
-                    className="inline-flex items-center gap-1 rounded border border-white/[0.08] bg-white/[0.03] px-2 py-1 text-[10px] sm:text-[11px] font-medium text-slate-300 transition-colors hover:bg-white/[0.08] hover:text-white"
-                  >
-                    <Clock className="h-3 w-3 text-amber-400" />
-                    <span>+ [mm:ss]</span>
-                  </button>
-                  <span
-                    className={`font-mono text-[10px] ${
-                      saveStatus === 'saving' ? 'text-amber-400' : 'text-emerald-400'
-                    }`}
-                  >
-                    {saveStatus === 'saving' ? '● Lưu...' : '✓ Đã lưu'}
-                  </span>
-                </div>
-              )}
-            </div>
-
-            <div className="flex-1 p-2 sm:p-3 overflow-hidden">
-              {activeTab === 'notes' ? (
-                <textarea
-                  ref={notesTextareaRef}
-                  value={currentLesson ? progress.notes[currentLesson.id] || '' : ''}
-                  onChange={e => handleNoteChange(e.target.value)}
-                  onClick={handleNoteClick}
-                  placeholder="Ghi chép bài học... (Click mốc [mm:ss] để tua)"
-                  className="h-full w-full resize-none rounded border border-white/[0.08] bg-[#070A12] p-2.5 sm:p-3 font-mono text-xs leading-relaxed text-slate-200 placeholder-slate-600 outline-none transition-colors focus:border-amber-500/80"
+              ) : currentLesson?.type === 'quiz' || currentLesson?.type === 'reading' ? (
+                <iframe
+                  src={`/media?path=${encodeURIComponent(currentLesson.relativePath)}`}
+                  className="h-full w-full border-none bg-[#090D16]"
+                  sandbox="allow-scripts allow-same-origin allow-forms"
+                  title={currentLesson.title}
                 />
+              ) : currentLesson?.type === 'link' ? (
+                <div className="flex flex-col items-center gap-3 rounded-xl border border-white/[0.08] bg-[#0E1526] p-6 text-center max-w-sm m-4">
+                  <ExternalLink className="h-10 w-10 text-amber-500" />
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-100">{currentLesson.title}</h3>
+                    <p className="mt-1 text-xs text-slate-400">Tài liệu tham khảo liên kết ngoài</p>
+                  </div>
+                  <a
+                    href={currentLesson.targetUrl || '#'}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mt-2 inline-flex items-center gap-1.5 rounded bg-amber-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-amber-400"
+                  >
+                    <span>Mở liên kết</span>
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                </div>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-300 overflow-y-auto pr-2">
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between rounded bg-[#070A12] p-2 border border-white/[0.04]">
-                      <span>Phát / Tạm dừng video</span>
-                      <kbd className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-amber-400 text-[10px]">
-                        Space / K
-                      </kbd>
-                    </div>
-                    <div className="flex items-center justify-between rounded bg-[#070A12] p-2 border border-white/[0.04]">
-                      <span>Tua lại / Tua tới 5s</span>
-                      <kbd className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-amber-400 text-[10px]">
-                        ← / →
-                      </kbd>
-                    </div>
-                    <div className="flex items-center justify-between rounded bg-[#070A12] p-2 border border-white/[0.04]">
-                      <span>Đánh dấu Đã học / Chưa học</span>
-                      <kbd className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-amber-400 text-[10px]">
-                        C
-                      </kbd>
-                    </div>
-                  </div>
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between rounded bg-[#070A12] p-2 border border-white/[0.04]">
-                      <span>Đổi phụ đề (Vi / En / Tắt)</span>
-                      <kbd className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-amber-400 text-[10px]">
-                        S
-                      </kbd>
-                    </div>
-                    <div className="flex items-center justify-between rounded bg-[#070A12] p-2 border border-white/[0.04]">
-                      <span>Bài kế tiếp / Bài trước</span>
-                      <kbd className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-amber-400 text-[10px]">
-                        N / P
-                      </kbd>
-                    </div>
-                    <div className="flex items-center justify-between rounded bg-[#070A12] p-2 border border-white/[0.04]">
-                      <span>Bật / Tắt Toàn màn hình</span>
-                      <kbd className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-amber-400 text-[10px]">
-                        F
-                      </kbd>
-                    </div>
-                  </div>
+                <div className="text-center text-slate-500 text-xs">
+                  Chọn bài học từ danh sách bên trái để bắt đầu
                 </div>
               )}
             </div>
+
+            {/* Mobile Notes Backdrop */}
+            {notesOpen && (
+              <div
+                onClick={() => setNotesOpen(false)}
+                className="fixed inset-0 z-30 bg-black/60 backdrop-blur-sm lg:hidden"
+              />
+            )}
+
+            {/* Collapsible Notes Side Drawer (Side-by-side on Desktop, Slide-over on Mobile) */}
+            {notesOpen && (
+              <aside className="fixed inset-y-0 right-0 z-40 flex w-80 max-w-[90vw] flex-col border-l border-white/[0.08] bg-[#0B101D] shadow-2xl lg:relative lg:z-auto lg:w-80 xl:w-96 lg:flex-shrink-0 lg:shadow-none">
+                <div className="flex h-11 items-center justify-between border-b border-white/[0.08] bg-[#0E1526]/70 px-3.5">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-amber-400">
+                    <StickyNote className="h-3.5 w-3.5" />
+                    <span>Ghi Chú Bài Học</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={insertTimestamp}
+                      className="inline-flex items-center gap-1 rounded border border-white/[0.08] bg-white/[0.04] px-2 py-1 text-[11px] font-medium text-slate-300 transition-colors hover:bg-white/[0.08] hover:text-white"
+                      title="Chèn mốc thời gian video hiện tại"
+                    >
+                      <Clock className="h-3 w-3 text-amber-400" />
+                      <span>+ [mm:ss]</span>
+                    </button>
+                    <button
+                      onClick={() => setNotesOpen(false)}
+                      className="rounded p-1 text-slate-400 hover:bg-white/[0.06] hover:text-white"
+                      title="Đóng ghi chú (Phím G)"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex-1 p-3 overflow-hidden flex flex-col gap-2">
+                  <textarea
+                    ref={notesTextareaRef}
+                    value={currentLesson ? progress.notes[currentLesson.id] || '' : ''}
+                    onChange={e => handleNoteChange(e.target.value)}
+                    onClick={handleNoteClick}
+                    placeholder="Ghi chép kiến thức quan trọng...&#10;&#10;Mẹo: Nhấn '+ [mm:ss]' để gắn dấu thời gian. Click vào mốc [mm:ss] để tua video tới đúng đoạn đó."
+                    className="h-full w-full flex-1 resize-none rounded-md border border-white/[0.08] bg-[#070A12] p-3 font-mono text-xs leading-relaxed text-slate-200 placeholder-slate-600 outline-none transition-colors focus:border-amber-500/80"
+                  />
+                  <div className="flex items-center justify-between text-[10px] text-slate-500 px-0.5">
+                    <span>Click [mm:ss] để tua</span>
+                    <span
+                      className={`font-mono ${
+                        saveStatus === 'saving' ? 'text-amber-400' : 'text-emerald-400'
+                      }`}
+                    >
+                      {saveStatus === 'saving' ? '● Đang lưu...' : '✓ Đã lưu'}
+                    </span>
+                  </div>
+                </div>
+              </aside>
+            )}
           </div>
         </main>
       </div>
@@ -1409,6 +1318,14 @@ export default function App() {
               <div className="flex items-center justify-between py-1 border-b border-white/[0.04]">
                 <span>Bài tiếp theo / trước</span>
                 <kbd className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-amber-400 text-[10px]">N / P</kbd>
+              </div>
+              <div className="flex items-center justify-between py-1 border-b border-white/[0.04]">
+                <span>Mở / Đóng Ghi chú</span>
+                <kbd className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-amber-400 text-[10px]">G</kbd>
+              </div>
+              <div className="flex items-center justify-between py-1 border-b border-white/[0.04]">
+                <span>Toàn màn hình</span>
+                <kbd className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-amber-400 text-[10px]">F</kbd>
               </div>
               <div className="flex items-center justify-between py-1">
                 <span>Tìm kiếm bài học</span>
