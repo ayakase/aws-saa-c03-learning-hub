@@ -77,6 +77,28 @@ export default function App() {
   const [subtitleResults, setSubtitleResults] = useState<SubtitleSearchResult[]>([]);
   const [isSearchingSubtitles, setIsSearchingSubtitles] = useState(false);
   const [subLangFilter, setSubLangFilter] = useState<'all' | 'vi' | 'en'>('all');
+  const [controlsOpacity, setControlsOpacity] = useState<number>(() => {
+    try {
+      const saved = localStorage.getItem('aws_saa_controls_opacity');
+      if (saved !== null) {
+        const parsed = Number(saved);
+        if (!Number.isNaN(parsed)) return Math.min(100, Math.max(0, parsed));
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return 20;
+  });
+
+  const updateControlsOpacity = useCallback((value: number) => {
+    const clamped = Math.min(100, Math.max(0, value));
+    setControlsOpacity(clamped);
+    try {
+      localStorage.setItem('aws_saa_controls_opacity', String(clamped));
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const skinWrapperRef = useRef<HTMLDivElement>(null);
@@ -1062,6 +1084,26 @@ export default function App() {
 
             {/* Nav & Tools Controls */}
             <div className="flex items-center gap-1.5 flex-shrink-0">
+              <div
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#0d1221] border border-white/10 text-xs text-slate-300"
+                title="Độ mờ thanh điều khiển video (0% = trong suốt hoàn toàn)"
+              >
+                <Sliders className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={controlsOpacity}
+                  onChange={(e) => updateControlsOpacity(Number(e.target.value))}
+                  aria-label="Độ mờ thanh điều khiển video"
+                  className="w-16 h-1 accent-amber-500 cursor-pointer"
+                />
+                <span className="w-7 text-right tabular-nums text-[11px] font-medium text-slate-400">
+                  {controlsOpacity}%
+                </span>
+              </div>
+
               <button
                 onClick={toggleAutoAdvance}
                 className={`hidden md:inline-flex items-center gap-1.5 rounded border px-2 py-1 text-[11px] font-medium transition-colors ${
@@ -1141,7 +1183,10 @@ export default function App() {
               {currentLesson?.type === 'video' ? (
                 <div ref={skinWrapperRef} className="absolute inset-0 flex items-center justify-center">
                   <VideoPlayer key={currentLesson.id}>
-                    <VideoSkin className="aws-vjs-skin">
+                    <VideoSkin
+                      className="aws-vjs-skin"
+                      style={{ '--bar-alpha': controlsOpacity / 100 } as React.CSSProperties}
+                    >
                       <Video
                         ref={videoRef}
                         src={`/media?path=${encodeURIComponent(currentLesson.relativePath)}`}
