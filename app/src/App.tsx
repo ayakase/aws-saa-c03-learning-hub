@@ -622,7 +622,7 @@ export default function App() {
   const isCurrentDone = currentLesson ? !!progress.completed[currentLesson.id] : false;
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#090D16] text-slate-100 antialiased selection:bg-amber-500/20 selection:text-amber-300">
+    <div className="flex h-dvh w-screen flex-col overflow-hidden bg-[#090D16] text-slate-100 antialiased selection:bg-amber-500/20 selection:text-amber-300">
       {/* HEADER */}
       <header className="z-30 flex h-14 flex-shrink-0 items-center justify-between border-b border-white/[0.08] bg-[#0D1322]/90 px-3 sm:px-5 backdrop-blur-md">
         {/* Brand & Mobile Toggle */}
@@ -708,7 +708,7 @@ export default function App() {
       </header>
 
       {/* BODY */}
-      <div className="flex flex-1 overflow-hidden relative">
+      <div className="flex flex-1 min-h-0 overflow-hidden relative">
         {/* MOBILE BACKDROP OVERLAY */}
         {mobileMenuOpen && (
           <div
