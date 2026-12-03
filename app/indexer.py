@@ -98,6 +98,8 @@ def chunk_cues(cues, target_duration=35.0, overlap_cues=2):
 def ensure_index():
     mapping = {
         "settings": {
+            "number_of_shards": 1,
+            "number_of_replicas": 0,
             "analysis": {
                 "analyzer": {
                     "subtitle_analyzer": {
@@ -240,4 +242,9 @@ def index_all(root_dir="."):
     print(f"DONE! Total {total_docs} subtitle chunks indexed successfully into Elasticsearch.")
 
 if __name__ == "__main__":
-    index_all(".")
+    try:
+        index_all(".")
+    except urllib.error.URLError as e:
+        print(f"Error connecting to Elasticsearch at {ES_HOST}: {e}")
+        print("Hint: start Elasticsearch first with `docker compose up -d elasticsearch` (or set ES_HOST).")
+        raise SystemExit(1)

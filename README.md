@@ -32,10 +32,24 @@ Put your numbered course section folders (e.g. `01 - Introduction .../` containi
 
 Open `http://localhost:8080` in your browser.
 
-### 4. (Optional) Index Subtitles into Elasticsearch
+### 4. (Optional) Start Elasticsearch & Index Subtitles
 
-If you have Elasticsearch running on `http://localhost:9200` (set `ES_HOST` to override):
+This repo includes a single-node Elasticsearch setup in `docker-compose.yml`:
+
+```bash
+docker compose up -d elasticsearch
+```
+
+Wait until the container becomes healthy (`docker compose ps`), then index all `.srt` subtitle files:
 
 ```bash
 python3 app/indexer.py
 ```
+
+Or run the indexer via Docker Compose without needing Python on the host:
+
+```bash
+docker compose --profile index run --rm indexer
+```
+
+> If port `9200` is already in use, copy `.env.example` to `.env` (or pass env vars inline) with a different `ES_PORT` and `ES_HOST` (for example `ES_PORT=9201` and `ES_HOST=http://localhost:9201`).
