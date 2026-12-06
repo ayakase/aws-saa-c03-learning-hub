@@ -20,7 +20,6 @@ import {
   X,
   Sliders,
   Check,
-  Subtitles,
   Languages,
   StickyNote,
   Command,
@@ -29,11 +28,51 @@ import {
   Square,
   Menu
 } from 'lucide-react';
+import { useContainer, findGestureCoordinator } from '@videojs/react';
 import { VideoPlayer, VideoSkin, Video } from '@videojs/react/video';
 import { CourseData, ProgressData, Lesson, Section, SubtitleSearchResult } from './types';
 
-function formatDuration(sec: number = 0, style: 'short' | 'long' = 'short'): string {
-  if (!sec || isNaN(sec) || sec <= 0) return style === 'short' ? '--:--' : '0m';
+function FullSurfaceFullscreenGesture() {
+  const container = useContainer();
+
+  useEffect(() => {
+    if (!container) return;
+
+    const disableDoubleTapSeek = () => {
+      const coordinator = findGestureCoordinator(container);
+      if (!coordinator) return false;
+
+      let updated = false;
+      for (const binding of coordinator.bindings) {
+        if (binding.type === 'doubletap' && binding.action === 'seekStep') {
+          binding.disabled = true;
+          updated = true;
+        }
+      }
+      return updated;
+    };
+
+    if (disableDoubleTapSeek()) return;
+
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) disableDoubleTapSeek();
+    });
+    const timer = window.setTimeout(() => {
+      if (!cancelled) disableDoubleTapSeek();
+    }, 50);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [container]);
+
+  return null;
+}
+
+function formatDuration(sec: number = 0, style: 'short' | 'long' = 'short', allowZero: boolean = false): string {
+  if (isNaN(sec) || sec < 0 || (!allowZero && sec === 0)) return style === 'short' ? '--:--' : '0m';
   const totalSec = Math.round(sec);
   const hours = Math.floor(totalSec / 3600);
   const minutes = Math.floor((totalSec % 3600) / 60);
@@ -132,16 +171,26 @@ export default function App() {
     }
   }, []);
 
-  const savePosition = useCallback((lessonId: string, time: number, syncBackend: boolean = false) => {
+  const savePosition = useCallback((lessonId: string, time: number, syncBackend: boolean = false, duration?: number) => {
     if (!lessonId || isNaN(time)) return;
     lastSavedPosRef.current = time;
 
+    const validDur = duration && !isNaN(duration) && duration > 0 ? duration : 0;
+    const reachedEndWindow = validDur > 0 && time >= validDur * 0.9;
+
     setProgress(prev => {
-      const updated = {
+      const shouldMarkDone = reachedEndWindow && !prev.completed[lessonId];
+      const updated: ProgressData = {
         ...prev,
-        positions: { ...prev.positions, [lessonId]: time }
+        positions: { ...prev.positions, [lessonId]: time },
+        completed: shouldMarkDone
+          ? { ...prev.completed, [lessonId]: true }
+          : prev.completed
       };
-      if (syncBackend) {
+      if (shouldMarkDone) {
+        showToast('Đã đánh dấu hoàn thành bài học');
+      }
+      if (syncBackend || shouldMarkDone) {
         saveProgressToBackend(updated);
       }
       return updated;
@@ -231,6 +280,20 @@ export default function App() {
     return course.sections.find(s => currentLesson.id.startsWith(s.id)) || null;
   }, [course, currentLesson]);
 
+  const markComplete = useCallback((lessonId: string) => {
+    if (!lessonId) return;
+    setProgress(prev => {
+      if (prev.completed[lessonId]) return prev;
+      const updated = {
+        ...prev,
+        completed: { ...prev.completed, [lessonId]: true }
+      };
+      showToast('Đã đánh dấu hoàn thành bài học');
+      saveProgressToBackend(updated);
+      return updated;
+    });
+  }, [saveProgressToBackend]);
+
   const toggleComplete = (lessonId: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     setProgress(prev => {
@@ -250,8 +313,8 @@ export default function App() {
 
   const handleSelectLesson = (lesson: Lesson) => {
     if (videoRef.current && currentLesson && currentLesson.type === 'video') {
-      const currentTime = videoRef.current.currentTime;
-      savePosition(currentLesson.id, currentTime, true);
+      const video = videoRef.current;
+      savePosition(currentLesson.id, video.currentTime, true, video.duration || currentLesson.duration);
     }
     restoredLessonRef.current = null;
     setCustomSubUrl(null);
@@ -383,30 +446,43 @@ export default function App() {
   };
 
   const handleSeeked = () => {
-    if (videoRef.current && currentLesson) {
-      savePosition(currentLesson.id, videoRef.current.currentTime, true);
+    const video = videoRef.current;
+    if (video && currentLesson) {
+      savePosition(currentLesson.id, video.currentTime, true, video.duration || currentLesson.duration);
     }
   };
 
   const handlePause = () => {
-    if (videoRef.current && currentLesson) {
-      savePosition(currentLesson.id, videoRef.current.currentTime, true);
+    const video = videoRef.current;
+    if (video && currentLesson) {
+      savePosition(currentLesson.id, video.currentTime, true, video.duration || currentLesson.duration);
     }
   };
 
   const handleTimeUpdate = () => {
+    const video = videoRef.current;
+    if (!video || !currentLesson) return;
+    const dur = video.duration || currentLesson.duration || 0;
+    const justReachedEndWindow =
+      dur > 0 && video.currentTime >= dur * 0.9 && !progressRef.current.completed[currentLesson.id];
+
     const now = Date.now();
-    if (now - lastThrottledTimeRef.current > 3000) {
+    if (justReachedEndWindow || now - lastThrottledTimeRef.current > 3000) {
       lastThrottledTimeRef.current = now;
-      if (videoRef.current && currentLesson && !videoRef.current.paused) {
-        savePosition(currentLesson.id, videoRef.current.currentTime, false);
+      if (!video.paused || justReachedEndWindow) {
+        savePosition(currentLesson.id, video.currentTime, justReachedEndWindow, dur);
       }
     }
   };
 
   const handleEnded = () => {
     if (!currentLesson) return;
-    toggleComplete(currentLesson.id);
+    const dur = videoRef.current?.duration || currentLesson.duration || 0;
+    if (dur > 0) {
+      savePosition(currentLesson.id, dur, true, dur);
+    } else {
+      markComplete(currentLesson.id);
+    }
     if (progressRef.current.autoAdvance) {
       setTimeout(() => navigateLesson(1), 1200);
     }
@@ -414,12 +490,18 @@ export default function App() {
 
   useEffect(() => {
     const handleBeforeUnload = () => {
-      if (videoRef.current && currentLesson && currentLesson.type === 'video') {
-        const time = videoRef.current.currentTime;
+      const video = videoRef.current;
+      if (video && currentLesson && currentLesson.type === 'video') {
+        const time = video.currentTime;
+        const dur = video.duration || currentLesson.duration || 0;
         const currentPrg = progressRef.current;
+        const reachedEndWindow = dur > 0 && time >= dur * 0.9;
         const payload = JSON.stringify({
           ...currentPrg,
-          positions: { ...currentPrg.positions, [currentLesson.id]: time }
+          positions: { ...currentPrg.positions, [currentLesson.id]: time },
+          completed: reachedEndWindow
+            ? { ...currentPrg.completed, [currentLesson.id]: true }
+            : currentPrg.completed
         });
         const blob = new Blob([payload], { type: 'application/json' });
         navigator.sendBeacon('/api/progress', blob);
@@ -567,14 +649,38 @@ export default function App() {
     }
   };
 
-  // Keyboard Shortcuts (capture phase so app keys like C/S/N/P override player defaults cleanly)
+  // Keyboard Shortcuts (capture phase so app keys like Space/C/S/N/P work consistently)
   useEffect(() => {
+    const isTextInputTarget = (el: HTMLElement | null): boolean => {
+      if (!el) return false;
+      if (el.isContentEditable) return true;
+      const tag = el.tagName;
+      if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+      if (tag === 'INPUT') {
+        const type = (el as HTMLInputElement).type;
+        return !['range', 'checkbox', 'radio', 'button', 'submit', 'reset'].includes(type);
+      }
+      return false;
+    };
+
     const handleKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement;
-      if (['INPUT', 'TEXTAREA'].includes(target.tagName)) return;
+      const target = e.target as HTMLElement | null;
+      if (isTextInputTarget(target)) return;
 
       const video = videoRef.current;
-      const inPlayer = !!target.closest('.aws-vjs-skin');
+      const inPlayer = !!target?.closest('.aws-vjs-skin');
+
+      if (e.code === 'Space' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (video) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (!e.repeat) {
+            if (video.paused) video.play().catch(() => {});
+            else video.pause();
+          }
+        }
+        return;
+      }
 
       if (e.key === 'c' || e.key === 'C') {
         e.preventDefault();
@@ -603,7 +709,7 @@ export default function App() {
         e.stopPropagation();
         searchInputRef.current?.focus();
       } else if (!inPlayer) {
-        if (e.code === 'Space' || e.key === 'k') {
+        if (e.key === 'k') {
           e.preventDefault();
           if (video) {
             if (video.paused) video.play().catch(() => {});
@@ -626,8 +732,23 @@ export default function App() {
       }
     };
 
+    // Prevent focused buttons from firing click on Space keyup
+    const handleKeyUp = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (isTextInputTarget(target)) return;
+      if (videoRef.current) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+
     window.addEventListener('keydown', handleKeyDown, true);
-    return () => window.removeEventListener('keydown', handleKeyDown, true);
+    window.addEventListener('keyup', handleKeyUp, true);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown, true);
+      window.removeEventListener('keyup', handleKeyUp, true);
+    };
   }, [currentLesson, progress.subtitleLanguage]);
 
   if (!course) {
@@ -996,7 +1117,13 @@ export default function App() {
                       {filteredLessons.map(lesson => {
                         const isDone = !!progress.completed[lesson.id];
                         const isActive = currentLesson?.id === lesson.id;
-                        const lessonHasSub = lesson.subtitles && lesson.subtitles.length > 0;
+                        const dur = lesson.duration || 0;
+                        const rawPos = progress.positions[lesson.id] || 0;
+                        const watchedSec = isDone ? dur : Math.min(Math.max(rawPos, 0), dur);
+                        const progressRatio = dur > 0 ? (isDone ? 1 : Math.min(1, Math.max(0, watchedSec / dur))) : 0;
+                        const progressPct = Math.round(progressRatio * 100);
+                        const ringRadius = 6.5;
+                        const ringCircumference = 2 * Math.PI * ringRadius;
 
                         let TypeIcon = Play;
                         if (lesson.type === 'quiz') TypeIcon = BookOpen;
@@ -1038,18 +1165,61 @@ export default function App() {
                               </span>
                             </div>
 
-                            <div className="flex items-center gap-1.5 flex-shrink-0">
-                              {lessonHasSub && (
-                                <span className="rounded bg-sky-500/10 border border-sky-500/20 px-1 py-0.2 text-[9px] font-semibold text-sky-400 font-mono">
-                                  CC
+                            {dur > 0 && (
+                              <div
+                                className="flex items-center gap-1.5 flex-shrink-0"
+                                title={`${progressPct}% (${formatDuration(watchedSec, 'short', true)} / ${formatDuration(dur, 'short')})`}
+                              >
+                                <span className="font-mono text-[10px] tabular-nums">
+                                  <span
+                                    className={
+                                      isDone
+                                        ? 'text-emerald-400'
+                                        : watchedSec > 0
+                                          ? 'text-amber-300'
+                                          : 'text-slate-500'
+                                    }
+                                  >
+                                    {formatDuration(watchedSec, 'short', true)}
+                                  </span>
+                                  <span className="text-slate-600">/</span>
+                                  <span className="text-slate-500">{formatDuration(dur, 'short')}</span>
                                 </span>
-                              )}
-                              {lesson.duration ? (
-                                <span className="font-mono text-[10px] text-slate-500">
-                                  {formatDuration(lesson.duration, 'short')}
-                                </span>
-                              ) : null}
-                            </div>
+                                <svg
+                                  viewBox="0 0 16 16"
+                                  className="h-4 w-4 -rotate-90 flex-shrink-0"
+                                  role="progressbar"
+                                  aria-valuenow={progressPct}
+                                  aria-valuemin={0}
+                                  aria-valuemax={100}
+                                  aria-label={`Tiến độ bài học ${progressPct}%`}
+                                >
+                                  <circle
+                                    cx="8"
+                                    cy="8"
+                                    r={ringRadius}
+                                    fill="none"
+                                    stroke="currentColor"
+                                    className="text-white/15"
+                                    strokeWidth="2"
+                                  />
+                                  {progressRatio > 0 && (
+                                    <circle
+                                      cx="8"
+                                      cy="8"
+                                      r={ringRadius}
+                                      fill="none"
+                                      stroke="currentColor"
+                                      className={isDone ? 'text-emerald-400' : 'text-amber-400'}
+                                      strokeWidth="2"
+                                      strokeLinecap="round"
+                                      strokeDasharray={ringCircumference}
+                                      strokeDashoffset={ringCircumference * (1 - progressRatio)}
+                                    />
+                                  )}
+                                </svg>
+                              </div>
+                            )}
                           </div>
                         );
                       })}
@@ -1187,6 +1357,7 @@ export default function App() {
                       className="aws-vjs-skin"
                       style={{ '--bar-alpha': controlsOpacity / 100 } as React.CSSProperties}
                     >
+                      <FullSurfaceFullscreenGesture />
                       <Video
                         ref={videoRef}
                         src={`/media?path=${encodeURIComponent(currentLesson.relativePath)}`}
