@@ -36,10 +36,46 @@ export interface CourseData {
   sections: Section[];
 }
 
+export interface QuizQuestionData {
+  id: string;
+  isMulti: boolean;
+  questionHtml: string;
+  answersHtml: string[];
+  feedbacksHtml?: string[];
+  correctIndices: number[];
+  explanationHtml?: string;
+}
+
+export interface QuizPayload {
+  lessonId: string;
+  quizId?: number | null;
+  title: string;
+  description?: string;
+  passPercent: number;
+  questions: QuizQuestionData[];
+}
+
+export interface QuizQuestionState {
+  selectedIndices?: number[];
+  answers?: string[];
+  submitted: boolean;
+  flagged?: boolean;
+}
+
+export interface QuizResult {
+  questions: Record<string, QuizQuestionState>;
+  correct: number;
+  wrong: number;
+  total: number;
+  score: string;
+  updatedAt: string;
+}
+
 export interface ProgressData {
   completed: Record<string, boolean>;
   positions: Record<string, number>;
   notes: Record<string, string>;
+  quizResults?: Record<string, QuizResult>;
   lastWatched?: string | null;
   playbackRate?: number;
   autoAdvance?: boolean;

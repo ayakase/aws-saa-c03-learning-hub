@@ -14,14 +14,42 @@ import subprocess
 import urllib.parse
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
+import chat_service
+
 PROGRESS_LOCK = threading.Lock()
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 BASE_DIR = os.path.dirname(APP_DIR)
 DIST_DIR = os.path.join(APP_DIR, "dist")
 DURATIONS_FILE = os.path.join(APP_DIR, "durations.json")
+QUIZZES_FILE = os.path.join(APP_DIR, "quizzes.json")
 PROGRESS_FILE = os.path.join(BASE_DIR, "progress.json")
 DEFAULT_PORT = 8080
+
+_QUIZZES_CACHE = {"mtime": None, "data": {}}
+
+
+def load_quiz(lesson_id):
+    if os.path.exists(QUIZZES_FILE):
+        try:
+            mtime = os.path.getmtime(QUIZZES_FILE)
+            if _QUIZZES_CACHE["mtime"] != mtime:
+                with open(QUIZZES_FILE, "r", encoding="utf-8") as f:
+                    _QUIZZES_CACHE["data"] = json.load(f)
+                _QUIZZES_CACHE["mtime"] = mtime
+            if lesson_id in _QUIZZES_CACHE["data"]:
+                return _QUIZZES_CACHE["data"][lesson_id]
+        except Exception as e:
+            print(f"[WARN] Could not load quizzes.json: {e}")
+
+    safe_path = os.path.abspath(os.path.join(BASE_DIR, lesson_id))
+    if safe_path.startswith(BASE_DIR) and os.path.isfile(safe_path):
+        try:
+            from extract_quizzes import extract_quiz_from_html
+            return extract_quiz_from_html(safe_path, lesson_id)
+        except Exception as e:
+            print(f"[WARN] Failed fallback quiz extraction for {lesson_id}: {e}")
+    return None
 
 mimetypes.add_type("video/mp4", ".mp4")
 mimetypes.add_type("application/pdf", ".pdf")
@@ -76,6 +104,7 @@ def load_progress():
         "completed": {},
         "positions": {},
         "notes": {},
+        "quizResults": {},
         "lastWatched": None,
         "playbackRate": 1.0,
         "autoAdvance": True,
@@ -246,8 +275,32 @@ class StudyTrackerHandler(SimpleHTTPRequestHandler):
         elif path == "/api/progress":
             data = load_progress()
             self.send_json(data, is_head=is_head)
+        elif path == "/api/quiz":
+            lesson_id = query.get("id", [None])[0]
+            if not lesson_id:
+                self.send_error(400, "Missing id parameter")
+                return
+            quiz_data = load_quiz(lesson_id)
+            if not quiz_data:
+                self.send_error(404, "Quiz not found")
+                return
+            self.send_json(quiz_data, is_head=is_head)
         elif path == "/api/export-notes":
             self.handle_export_notes(is_head)
+        elif path == "/api/chat/conversations":
+            lesson_id = query.get("lessonId", [None])[0]
+            convs = chat_service.list_conversations(lesson_id)
+            self.send_json({"conversations": convs}, is_head=is_head)
+        elif path.startswith("/api/chat/conversations/"):
+            conv_id = path[len("/api/chat/conversations/"):].strip("/")
+            if not conv_id or "/" in conv_id:
+                self.send_error(404, "Conversation not found")
+                return
+            detail = chat_service.get_conversation_detail(conv_id)
+            if not detail:
+                self.send_error(404, "Conversation not found")
+                return
+            self.send_json(detail, is_head=is_head)
         elif path == "/api/search":
             q = query.get("q", [""])[0].strip()
             lang = query.get("lang", [None])[0]
@@ -298,13 +351,111 @@ class StudyTrackerHandler(SimpleHTTPRequestHandler):
                 payload = json.loads(body.decode("utf-8"))
                 with PROGRESS_LOCK:
                     current = load_progress()
-                    for key in ["completed", "positions", "notes", "lastWatched", "playbackRate", "autoAdvance", "subtitleLanguage"]:
+                    for key in ["completed", "positions", "notes", "quizResults", "lastWatched", "playbackRate", "autoAdvance", "subtitleLanguage"]:
                         if key in payload:
                             current[key] = payload[key]
                     save_progress(current)
                 self.send_json({"status": "ok", "progress": current})
             except Exception as e:
                 self.send_json({"error": str(e)}, status=500)
+        elif path == "/api/chat/conversations":
+            content_len = int(self.headers.get("Content-Length", 0))
+            body = self.rfile.read(content_len) if content_len > 0 else b"{}"
+            try:
+                payload = json.loads(body.decode("utf-8"))
+                lesson_id = (payload.get("lessonId") or "").strip()
+                if not lesson_id:
+                    self.send_json({"error": "Missing lessonId"}, status=400)
+                    return
+                conv = chat_service.create_conversation(
+                    lesson_id=lesson_id,
+                    lesson_title=payload.get("lessonTitle") or lesson_id,
+                    subtitle_lang=payload.get("subtitleLang") or "",
+                    subtitle_context=payload.get("subtitleContext") or "",
+                    title=payload.get("title") or "Hội thoại mới",
+                    model=payload.get("model"),
+                )
+                self.send_json({"conversation": conv}, status=201)
+            except Exception as e:
+                self.send_json({"error": str(e)}, status=500)
+        elif path.startswith("/api/chat/conversations/") and path.endswith("/messages"):
+            conv_id = path[len("/api/chat/conversations/"):-len("/messages")].strip("/")
+            content_len = int(self.headers.get("Content-Length", 0))
+            if content_len == 0:
+                self.send_json({"error": "Empty payload"}, status=400)
+                return
+            body = self.rfile.read(content_len)
+            try:
+                payload = json.loads(body.decode("utf-8"))
+                if payload.get("stream"):
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                    self.send_header("Cache-Control", "no-cache")
+                    self.send_header("X-Accel-Buffering", "no")
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.end_headers()
+                    for ev in chat_service.stream_message(
+                        conv_id=conv_id,
+                        user_content=payload.get("content") or "",
+                        model_override=payload.get("model"),
+                    ):
+                        chunk = f"data: {json.dumps(ev, ensure_ascii=False)}\n\n".encode("utf-8")
+                        try:
+                            self.wfile.write(chunk)
+                            self.wfile.flush()
+                        except (BrokenPipeError, ConnectionResetError):
+                            break
+                    return
+
+                res = chat_service.send_message(
+                    conv_id=conv_id,
+                    user_content=payload.get("content") or "",
+                    model_override=payload.get("model"),
+                )
+                self.send_json(res)
+            except LookupError as e:
+                self.send_json({"error": str(e)}, status=404)
+            except ValueError as e:
+                self.send_json({"error": str(e)}, status=400)
+            except RuntimeError as e:
+                self.send_json({"error": str(e)}, status=502)
+            except Exception as e:
+                self.send_json({"error": str(e)}, status=500)
+        else:
+            self.send_error(404, "Not found")
+
+    def do_PATCH(self):
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        if path.startswith("/api/chat/conversations/"):
+            conv_id = path[len("/api/chat/conversations/"):].strip("/")
+            content_len = int(self.headers.get("Content-Length", 0))
+            body = self.rfile.read(content_len) if content_len > 0 else b"{}"
+            try:
+                payload = json.loads(body.decode("utf-8"))
+                conv = chat_service.rename_conversation(conv_id, payload.get("title") or "")
+                if not conv:
+                    self.send_json({"error": "Conversation not found or invalid title"}, status=404)
+                    return
+                self.send_json({"conversation": conv})
+            except Exception as e:
+                self.send_json({"error": str(e)}, status=500)
+        else:
+            self.send_error(404, "Not found")
+
+    def do_DELETE(self):
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        if path.startswith("/api/chat/conversations/"):
+            conv_id = path[len("/api/chat/conversations/"):].strip("/")
+            if not conv_id or "/" in conv_id:
+                self.send_error(404, "Not found")
+                return
+            ok = chat_service.delete_conversation(conv_id)
+            if not ok:
+                self.send_json({"error": "Conversation not found"}, status=404)
+                return
+            self.send_json({"status": "deleted"})
         else:
             self.send_error(404, "Not found")
 
@@ -522,6 +673,8 @@ class StudyTrackerHandler(SimpleHTTPRequestHandler):
                 pass
 
 def main():
+    chat_service.load_dotenv()
+    chat_service.init_db()
     port = DEFAULT_PORT
     if len(sys.argv) > 1:
         try:

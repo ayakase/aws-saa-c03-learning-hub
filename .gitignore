@@ -23,6 +23,12 @@ temp_*/
 progress.json
 progress.json.tmp
 app/durations.json
+app/quizzes.json
+app/quizzes.json.tmp
+quizzes.json
+app/chat.db
+app/chat.db-*
+*.db
 
 # Node.js / Vite build artifacts
 node_modules/
