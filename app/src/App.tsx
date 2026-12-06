@@ -1476,11 +1476,11 @@ export default function App() {
                   </button>
                 )}
 
-              {/* Floating Script + AI Chat Sidebar over Video */}
+              {/* Floating Script + AI Chat Sidebar over Video (kept mounted to preserve scroll & state) */}
               {currentLesson?.type === 'video' &&
-                scriptOpen &&
                 (currentLesson.subtitles?.length || 0) > 0 && (
                   <ScriptPanel
+                    isOpen={scriptOpen}
                     lessonId={currentLesson.id}
                     lessonTitle={currentLesson.title}
                     subtitles={currentLesson.subtitles || []}

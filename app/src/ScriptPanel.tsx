@@ -7,9 +7,11 @@ import {
   Sparkles,
   Loader2,
   PanelLeftClose,
-  PanelLeftOpen
+  PanelLeftOpen,
+  Search,
+  X
 } from 'lucide-react';
-import { SubtitleTrack } from './types';
+import { SubtitleSearchResult, SubtitleTrack } from './types';
 import MarkdownMessage from './MarkdownMessage';
 
 interface ScriptCue {
@@ -44,6 +46,7 @@ interface ChatMessage {
 }
 
 interface ScriptPanelProps {
+  isOpen: boolean;
   lessonId: string;
   lessonTitle: string;
   subtitles: SubtitleTrack[];
@@ -142,6 +145,7 @@ function groupIntoParagraphs(cues: ScriptCue[]): ScriptParagraph[] {
 }
 
 export default function ScriptPanel({
+  isOpen,
   lessonId,
   lessonTitle,
   subtitles,
@@ -156,6 +160,9 @@ export default function ScriptPanel({
   });
   const [cues, setCues] = useState<ScriptCue[]>([]);
   const [loadingScript, setLoadingScript] = useState(false);
+  const [scriptQuery, setScriptQuery] = useState('');
+  const [scriptHits, setScriptHits] = useState<SubtitleSearchResult[]>([]);
+  const [searchingScript, setSearchingScript] = useState(false);
   const [showScriptCol, setShowScriptCol] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem(SCRIPT_COL_STORAGE_KEY);
@@ -253,6 +260,8 @@ export default function ScriptPanel({
 
   // Load saved conversations for this lesson
   useEffect(() => {
+    setScriptQuery('');
+    setScriptHits([]);
     let cancelled = false;
     setLoadingConvs(true);
     setChatError(null);
@@ -305,6 +314,40 @@ export default function ScriptPanel({
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'auto' });
   }, [messages, sending]);
+
+  // Search within current video's subtitles via Elasticsearch
+  useEffect(() => {
+    const q = scriptQuery.trim();
+    if (!q) {
+      setScriptHits([]);
+      setSearchingScript(false);
+      return;
+    }
+
+    let cancelled = false;
+    setSearchingScript(true);
+    const timer = window.setTimeout(() => {
+      const langParam = activeTrack?.lang ? `&lang=${encodeURIComponent(activeTrack.lang)}` : '';
+      fetch(
+        `/api/search?q=${encodeURIComponent(q)}${langParam}&lessonPath=${encodeURIComponent(lessonId)}`
+      )
+        .then(res => res.json())
+        .then(data => {
+          if (!cancelled) setScriptHits(data.results || []);
+        })
+        .catch(() => {
+          if (!cancelled) setScriptHits([]);
+        })
+        .finally(() => {
+          if (!cancelled) setSearchingScript(false);
+        });
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [scriptQuery, activeTrack?.lang, lessonId]);
 
   const handleAskAboutParagraph = (para: ScriptParagraph) => {
     setInputText(
@@ -502,7 +545,12 @@ export default function ScriptPanel({
   }, [inputText]);
 
   return (
-    <aside className="absolute inset-y-0 right-0 z-30 flex flex-col border-l border-white/[0.14] bg-[#0B101D] shadow-2xl w-[92vw] md:w-auto max-w-[96vw]">
+    <aside
+      aria-hidden={!isOpen}
+      className={`absolute inset-y-0 right-0 z-30 flex flex-col border-l border-white/[0.14] bg-[#0B101D] shadow-2xl w-[92vw] md:w-auto max-w-[96vw] ${
+        isOpen ? 'visible opacity-100 pointer-events-auto' : 'invisible opacity-0 pointer-events-none'
+      }`}
+    >
       {/* Top Header (leaves right room for persistent top-right toggle button) */}
       <div className="flex h-12 items-center justify-between border-b border-white/[0.08] bg-[#0E1526] pl-3.5 pr-[112px]">
         <div className="flex items-center gap-2 text-xs font-semibold text-amber-400">
@@ -562,8 +610,76 @@ export default function ScriptPanel({
               <span className="text-[10px] text-slate-500">Click giờ để tua</span>
             </div>
 
+            <div className="border-b border-white/[0.06] px-3 py-1.5 bg-[#070A12]">
+              <div className="relative flex items-center">
+                <Search className="pointer-events-none absolute left-2.5 h-3 w-3 text-slate-500" />
+                <input
+                  type="text"
+                  value={scriptQuery}
+                  onChange={e => setScriptQuery(e.target.value)}
+                  placeholder="Tìm trong subtitle video này..."
+                  aria-label="Tìm trong subtitle video này"
+                  className="w-full rounded-md border border-white/[0.08] bg-[#0D1322] py-1 pl-7 pr-7 text-[11px] text-slate-200 placeholder-slate-500 outline-none focus:border-amber-500/60"
+                />
+                {scriptQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setScriptQuery('')}
+                    className="absolute right-2 text-slate-500 hover:text-slate-200"
+                    title="Xóa tìm kiếm"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            </div>
+
             <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-3 select-text">
-              {loadingScript ? (
+              {scriptQuery.trim() ? (
+                searchingScript ? (
+                  <div className="py-8 text-center text-xs text-slate-400">Đang tìm trong ES...</div>
+                ) : scriptHits.length === 0 ? (
+                  <div className="py-8 text-center text-xs text-slate-500">
+                    Không tìm thấy từ khóa này trong video.
+                  </div>
+                ) : (
+                  scriptHits.map(hit => {
+                    const seekSec = hit.exactStartTime !== undefined ? hit.exactStartTime : hit.startTime;
+                    const plainSnippet = hit.snippet.replace(/<[^>]+>/g, '');
+                    return (
+                      <div
+                        key={hit.id}
+                        className="group rounded-lg border border-white/[0.06] bg-[#0D1322] p-2.5 hover:border-amber-500/35 transition-colors"
+                      >
+                        <div className="mb-1 flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => onSeek(seekSec)}
+                            className="rounded bg-amber-500/15 border border-amber-500/30 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-300 hover:bg-amber-500/25"
+                            title="Tua tới đoạn này"
+                          >
+                            {formatCueTime(seekSec)}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleAskAboutParagraph({ start: seekSec, text: plainSnippet })
+                            }
+                            className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-300 opacity-0 group-hover:opacity-100 transition-opacity hover:bg-amber-500/20"
+                          >
+                            Hỏi AI
+                          </button>
+                        </div>
+                        <div
+                          onClick={() => onSeek(seekSec)}
+                          className="cursor-pointer text-[12px] leading-relaxed text-slate-300 [&_mark]:rounded [&_mark]:bg-amber-500/25 [&_mark]:px-0.5 [&_mark]:text-amber-200"
+                          dangerouslySetInnerHTML={{ __html: hit.snippet }}
+                        />
+                      </div>
+                    );
+                  })
+                )
+              ) : loadingScript ? (
                 <div className="py-8 text-center text-xs text-slate-400">Đang tải script...</div>
               ) : paragraphs.length === 0 ? (
                 <div className="py-8 text-center text-xs text-slate-500">

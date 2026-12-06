@@ -304,10 +304,11 @@ class StudyTrackerHandler(SimpleHTTPRequestHandler):
         elif path == "/api/search":
             q = query.get("q", [""])[0].strip()
             lang = query.get("lang", [None])[0]
+            lesson_path = query.get("lessonPath", [None])[0]
             if not q:
                 self.send_json({"results": [], "total": 0}, is_head=is_head)
                 return
-            results = self.search_subtitles(q, lang)
+            results = self.search_subtitles(q, lang, lesson_path)
             self.send_json(results, is_head=is_head)
         elif path == "/api/subtitle":
             rel_path = query.get("path", [None])[0]
@@ -469,22 +470,49 @@ class StudyTrackerHandler(SimpleHTTPRequestHandler):
         if not is_head:
             self.wfile.write(body)
 
-    def search_subtitles(self, query_str, lang=None):
+    def search_subtitles(self, query_str, lang=None, lesson_path=None):
         try:
             import urllib.request
             es_host = os.environ.get("ES_HOST", "http://localhost:9200")
+            if lesson_path:
+                must_or_should = {
+                    "should": [
+                        {
+                            "match_phrase_prefix": {
+                                "text": {
+                                    "query": query_str,
+                                    "max_expansions": 100,
+                                    "boost": 4
+                                }
+                            }
+                        },
+                        {
+                            "multi_match": {
+                                "query": query_str,
+                                "fields": ["text^3", "lesson_title"],
+                                "fuzziness": "AUTO"
+                            }
+                        }
+                    ],
+                    "minimum_should_match": 1
+                }
+            else:
+                must_or_should = {
+                    "must": [
+                        {
+                            "multi_match": {
+                                "query": query_str,
+                                "fields": ["text^3", "lesson_title"],
+                                "fuzziness": "AUTO"
+                            }
+                        }
+                    ]
+                }
+
             es_query = {
                 "query": {
                     "bool": {
-                        "must": [
-                            {
-                                "multi_match": {
-                                    "query": query_str,
-                                    "fields": ["text^3", "lesson_title"],
-                                    "fuzziness": "AUTO"
-                                }
-                            }
-                        ]
+                        **must_or_should
                     }
                 },
                 "highlight": {
@@ -499,8 +527,13 @@ class StudyTrackerHandler(SimpleHTTPRequestHandler):
                 },
                 "size": 30
             }
+            filters = []
             if lang and lang in ["vi", "en"]:
-                es_query["query"]["bool"]["filter"] = [{"term": {"lang": lang}}]
+                filters.append({"term": {"lang": lang}})
+            if lesson_path:
+                filters.append({"term": {"lesson_path": lesson_path}})
+            if filters:
+                es_query["query"]["bool"]["filter"] = filters
 
             req = urllib.request.Request(
                 f"{es_host}/aws_saa_subtitles/_search",
@@ -518,7 +551,7 @@ class StudyTrackerHandler(SimpleHTTPRequestHandler):
                 exact_start = src["start_time"]
                 cues = src.get("cues", [])
                 for cue in cues:
-                    if any(term in cue["text"].lower() for term in q_lower.split() if len(term) > 2):
+                    if any(term in cue["text"].lower() for term in q_lower.split() if len(term) >= 2):
                         exact_start = cue["start"]
                         break
 
