@@ -28,6 +28,23 @@ import {
 import { useContainer, findGestureCoordinator } from '@videojs/react';
 import { VideoPlayer, VideoSkin, Video } from '@videojs/react/video';
 import { CourseData, ProgressData, Lesson, Section, SubtitleSearchResult, QuizResult } from './types';
+
+const PROGRESS_API_URL = import.meta.env.VITE_PROGRESS_API_URL || '/api/progress';
+const PROGRESS_AUTH_CODE = import.meta.env.VITE_PROGRESS_AUTH_CODE || '';
+
+function getProgressHeaders(includeJson = false): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (includeJson) headers['Content-Type'] = 'application/json';
+  if (PROGRESS_AUTH_CODE) headers['Authorization'] = `Bearer ${PROGRESS_AUTH_CODE}`;
+  return headers;
+}
+
+function getProgressBeaconUrl(): string {
+  if (!PROGRESS_AUTH_CODE) return PROGRESS_API_URL;
+  const url = new URL(PROGRESS_API_URL, window.location.origin);
+  url.searchParams.set('auth', PROGRESS_AUTH_CODE);
+  return url.toString();
+}
 import QuizView from './QuizView';
 import ScriptPanel from './ScriptPanel';
 
@@ -177,11 +194,12 @@ export default function App() {
   const saveProgressToBackend = useCallback(async (newProgress: ProgressData) => {
     try {
       setSaveStatus('saving');
-      await fetch('/api/progress', {
+      const res = await fetch(PROGRESS_API_URL, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getProgressHeaders(true),
         body: JSON.stringify(newProgress)
       });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       setSaveStatus('saved');
     } catch (e) {
       console.error('Failed to save progress:', e);
@@ -220,7 +238,10 @@ export default function App() {
       try {
         const [cRes, pRes] = await Promise.all([
           fetch('/api/course').then(r => r.json()),
-          fetch('/api/progress').then(r => r.json())
+          fetch(PROGRESS_API_URL, { headers: getProgressHeaders() }).then(r => {
+            if (!r.ok) throw new Error(`Progress HTTP ${r.status}`);
+            return r.json();
+          })
         ]);
         setCourse(cRes);
         if (!pRes.subtitleLanguage) {
@@ -521,7 +542,7 @@ export default function App() {
             : currentPrg.completed
         });
         const blob = new Blob([payload], { type: 'application/json' });
-        navigator.sendBeacon('/api/progress', blob);
+        navigator.sendBeacon(getProgressBeaconUrl(), blob);
       }
     };
 

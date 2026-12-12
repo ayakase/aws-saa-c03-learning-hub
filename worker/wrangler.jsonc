@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "aws-saa-progress-api",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-12",
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "aws-saa-progress",
+      "database_id": "88d25b41-f57a-43d0-8507-ddc86c418baf"
+    }
+  ]
+}
