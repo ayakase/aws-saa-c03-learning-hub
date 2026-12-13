@@ -196,22 +196,29 @@ export default function AiQuizModal({
                       ? `Đã chọn ${multiSectionIds.length} chương`
                       : `Đang lấy theo ${completedIds.length} bài đã hoàn thành`}
                   </span>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     {currentLesson && (
                       <button
                         type="button"
                         onClick={() => setMultiSectionIds([currentLesson.id.split('/')[0]])}
                         className="rounded-md border border-white/[0.08] px-2 py-1 text-[11px] text-slate-300 hover:bg-white/[0.06]"
                       >
-                        Chỉ chương hiện tại
+                        Chương hiện tại
                       </button>
                     )}
+                    <button
+                      type="button"
+                      onClick={() => setMultiSectionIds(sections.map(s => s.id))}
+                      className="rounded-md border border-white/[0.08] px-2 py-1 text-[11px] text-slate-300 hover:bg-white/[0.06]"
+                    >
+                      Chọn tất cả
+                    </button>
                     <button
                       type="button"
                       onClick={() => setMultiSectionIds([])}
                       className="rounded-md border border-white/[0.08] px-2 py-1 text-[11px] text-slate-300 hover:bg-white/[0.06]"
                     >
-                      Bỏ chọn ({completedIds.length} bài đã học)
+                      Bỏ chọn tất cả
                     </button>
                   </div>
                 </div>
