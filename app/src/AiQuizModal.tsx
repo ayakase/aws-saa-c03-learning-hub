@@ -59,6 +59,8 @@ export default function AiQuizModal({
 
   if (!isOpen) return null;
 
+  const isSplitView = scopeType === 'multi_section';
+
   const toggleMultiSection = (secId: string) => {
     setMultiSectionIds(prev =>
       prev.includes(secId) ? prev.filter(id => id !== secId) : [...prev, secId]
@@ -132,14 +134,17 @@ export default function AiQuizModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 sm:p-6 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 sm:p-6 backdrop-blur-sm"
       onClick={() => !generating && onClose()}
     >
       <div
-        className="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-2xl border border-white/[0.1] bg-[#0B101D] shadow-2xl"
+        className={`flex w-full flex-col rounded-2xl border border-white/[0.1] bg-[#0B101D] shadow-2xl transition-all max-h-[90vh] ${
+          isSplitView ? 'max-w-5xl md:h-[85vh]' : 'max-w-3xl'
+        }`}
         onClick={e => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-white/[0.08] px-6 py-4">
+        {/* Header */}
+        <div className="flex flex-shrink-0 items-center justify-between border-b border-white/[0.08] px-6 py-4">
           <div className="flex items-center gap-2.5">
             <Sparkles className="h-5 w-5 text-amber-400" />
             <h3 className="text-base font-semibold text-slate-100">Tạo Quiz bằng AI & Lưu lên D1</h3>
@@ -154,54 +159,242 @@ export default function AiQuizModal({
           </button>
         </div>
 
-        <form onSubmit={handleGenerate} className="space-y-5 p-6 text-sm">
-          {/* Scope Selector */}
-          <div>
-            <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Phạm vi nội dung (Scope)
-            </label>
-            <div className="grid grid-cols-3 gap-2.5">
-              {[
-                { id: 'lesson', label: 'Bài hiện tại', disabled: !currentLesson || currentLesson.type !== 'video' },
-                { id: 'multi_section', label: 'Theo Chương', disabled: sections.length === 0 },
-                { id: 'topic', label: 'Chủ đề tự nhập', disabled: false }
-              ].map(opt => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  disabled={opt.disabled}
-                  onClick={() => setScopeType(opt.id as typeof scopeType)}
-                  className={`min-h-[42px] rounded-xl border px-3.5 py-2.5 text-center font-medium transition-colors disabled:opacity-40 ${
-                    scopeType === opt.id
-                      ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
-                      : 'border-white/[0.08] bg-white/[0.03] text-slate-300 hover:bg-white/[0.06]'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
+        {/* Form Body */}
+        <form onSubmit={handleGenerate} className="flex flex-1 min-h-0 flex-col">
+          <div
+            className={`flex flex-1 min-h-0 flex-col ${
+              isSplitView ? 'md:flex-row divide-y md:divide-y-0 md:divide-x divide-white/[0.08]' : ''
+            }`}
+          >
+            {/* Left Column: Quiz Settings */}
+            <div className="flex-1 min-h-0 overflow-y-auto space-y-5 p-6 text-sm">
+              {/* Scope Selector */}
+              <div>
+                <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  Phạm vi nội dung (Scope)
+                </label>
+                <div className="grid grid-cols-3 gap-2.5">
+                  {[
+                    { id: 'lesson', label: 'Bài hiện tại', disabled: !currentLesson || currentLesson.type !== 'video' },
+                    { id: 'multi_section', label: 'Theo Chương', disabled: sections.length === 0 },
+                    { id: 'topic', label: 'Chủ đề tự nhập', disabled: false }
+                  ].map(opt => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={opt.disabled}
+                      onClick={() => setScopeType(opt.id as typeof scopeType)}
+                      className={`min-h-[42px] rounded-xl border px-3.5 py-2.5 text-center font-medium transition-colors disabled:opacity-40 ${
+                        scopeType === opt.id
+                          ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
+                          : 'border-white/[0.08] bg-white/[0.03] text-slate-300 hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                {scopeType === 'lesson' && currentLesson && (
+                  <p className="mt-2.5 rounded-xl border border-white/[0.06] bg-[#070A12] px-4 py-2.5 text-slate-300 truncate">
+                    Bài: <span className="font-medium text-amber-300">{currentLesson.title}</span>
+                  </p>
+                )}
+
+                {scopeType === 'topic' && (
+                  <input
+                    type="text"
+                    value={topic}
+                    onChange={e => setTopic(e.target.value)}
+                    placeholder="VD: VPC Peering vs Transit Gateway, S3 Lifecycle & Glacier..."
+                    className="mt-2.5 min-h-[44px] w-full rounded-xl border border-white/[0.1] bg-[#070A12] px-4 py-2.5 text-sm text-slate-200 placeholder-slate-500 outline-none focus:border-amber-500/60"
+                  />
+                )}
+              </div>
+
+              {/* Difficulty & Question Count */}
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    Độ khó
+                  </label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { id: 'easy', label: 'Dễ' },
+                      { id: 'medium', label: 'Chuẩn thi' },
+                      { id: 'hard', label: 'Khó' }
+                    ].map(d => (
+                      <button
+                        key={d.id}
+                        type="button"
+                        onClick={() => setDifficulty(d.id as typeof difficulty)}
+                        className={`min-h-[42px] rounded-xl border py-2 font-medium transition-colors ${
+                          difficulty === d.id
+                            ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
+                            : 'border-white/[0.08] bg-white/[0.03] text-slate-300 hover:bg-white/[0.06]'
+                        }`}
+                      >
+                        {d.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    Số câu hỏi
+                  </label>
+                  <div className="grid grid-cols-4 gap-2">
+                    {[5, 10, 15, 20].map(n => (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => setQuestionCount(n)}
+                        className={`min-h-[42px] rounded-xl border py-2 font-mono font-medium transition-colors ${
+                          questionCount === n
+                            ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
+                            : 'border-white/[0.08] bg-white/[0.03] text-slate-300 hover:bg-white/[0.06]'
+                        }`}
+                      >
+                        {n}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Question Type & Style */}
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    Loại câu hỏi
+                  </label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { id: 'mixed', label: 'Hỗn hợp' },
+                      { id: 'single', label: '1 đáp án' },
+                      { id: 'multi', label: 'Nhiều đáp án' }
+                    ].map(qt => (
+                      <button
+                        key={qt.id}
+                        type="button"
+                        onClick={() => setQuestionType(qt.id as typeof questionType)}
+                        className={`min-h-[42px] rounded-xl border px-2 py-2 text-xs sm:text-sm font-medium transition-colors ${
+                          questionType === qt.id
+                            ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
+                            : 'border-white/[0.08] bg-white/[0.03] text-slate-300 hover:bg-white/[0.06]'
+                        }`}
+                      >
+                        {qt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    Phong cách
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {[
+                      { id: 'scenario', label: 'Tình huống (Scenario)' },
+                      { id: 'concept', label: 'Kiến thức (Concept)' }
+                    ].map(st => (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() => setStyle(st.id as typeof style)}
+                        className={`min-h-[42px] rounded-xl border px-2.5 py-2 text-xs sm:text-sm font-medium transition-colors ${
+                          style === st.id
+                            ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
+                            : 'border-white/[0.08] bg-white/[0.03] text-slate-300 hover:bg-white/[0.06]'
+                        }`}
+                      >
+                        {st.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Language */}
+              <div>
+                <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  Ngôn ngữ
+                </label>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  {[
+                    { id: 'bilingual', label: 'Song ngữ (Anh · Việt)' },
+                    { id: 'en', label: 'Tiếng Anh (Chuẩn AWS)' },
+                    { id: 'vi', label: 'Tiếng Việt' }
+                  ].map(lang => (
+                    <button
+                      key={lang.id}
+                      type="button"
+                      onClick={() => setLanguage(lang.id as typeof language)}
+                      className={`min-h-[42px] rounded-xl border px-3 py-2 text-xs sm:text-sm font-medium transition-colors ${
+                        language === lang.id
+                          ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
+                          : 'border-white/[0.08] bg-white/[0.03] text-slate-300 hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      {lang.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Model AI */}
+              <div>
+                <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  Model AI
+                </label>
+                <div className={`grid grid-cols-1 gap-2 sm:grid-cols-2 ${isSplitView ? '' : 'lg:grid-cols-3'}`}>
+                  {MODEL_OPTIONS.map(m => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setModel(m.id)}
+                      className={`flex min-h-[46px] flex-col items-start justify-center rounded-xl border px-3.5 py-2 text-left transition-colors ${
+                        model === m.id
+                          ? 'border-amber-500/60 bg-amber-500/15 text-amber-200'
+                          : 'border-white/[0.08] bg-white/[0.03] text-slate-300 hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      <span className="text-xs font-semibold leading-tight">{m.label}</span>
+                      <span className="mt-0.5 text-[11px] text-slate-400">{m.price}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {error && (
+                <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
+                  {error}
+                </div>
+              )}
             </div>
 
-            {scopeType === 'lesson' && currentLesson && (
-              <p className="mt-2.5 rounded-xl border border-white/[0.06] bg-[#070A12] px-4 py-2.5 text-slate-300 truncate">
-                Bài: <span className="font-medium text-amber-300">{currentLesson.title}</span>
-              </p>
-            )}
-
-            {scopeType === 'multi_section' && (
-              <div className="mt-2.5 rounded-xl border border-white/[0.08] bg-[#070A12] p-2.5">
-                <div className="mb-2 flex flex-wrap items-center justify-between gap-2 px-1">
-                  <span className="text-xs text-slate-400">
-                    {multiSectionIds.length > 0
-                      ? `Đã chọn ${multiSectionIds.length} chương`
-                      : `Đang lấy theo ${completedIds.length} bài đã hoàn thành`}
-                  </span>
+            {/* Right Column: Full-height Section Picker */}
+            {isSplitView && (
+              <div className="flex w-full md:w-[400px] lg:w-[440px] flex-shrink-0 flex-col bg-[#070A12] min-h-[260px] md:min-h-0">
+                <div className="flex flex-shrink-0 flex-col gap-2 border-b border-white/[0.08] px-4 py-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                      Chọn chương ({multiSectionIds.length}/{sections.length})
+                    </span>
+                    {multiSectionIds.length === 0 && (
+                      <span className="text-[11px] text-amber-400">
+                        Dùng {completedIds.length} bài đã học
+                      </span>
+                    )}
+                  </div>
                   <div className="flex flex-wrap items-center gap-1.5">
                     {currentLesson && (
                       <button
                         type="button"
                         onClick={() => setMultiSectionIds([currentLesson.id.split('/')[0]])}
-                        className="rounded-md border border-white/[0.08] px-2 py-1 text-[11px] text-slate-300 hover:bg-white/[0.06]"
+                        className="rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-xs text-slate-300 hover:bg-white/[0.08]"
                       >
                         Chương hiện tại
                       </button>
@@ -209,20 +402,21 @@ export default function AiQuizModal({
                     <button
                       type="button"
                       onClick={() => setMultiSectionIds(sections.map(s => s.id))}
-                      className="rounded-md border border-white/[0.08] px-2 py-1 text-[11px] text-slate-300 hover:bg-white/[0.06]"
+                      className="rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-xs text-slate-300 hover:bg-white/[0.08]"
                     >
                       Chọn tất cả
                     </button>
                     <button
                       type="button"
                       onClick={() => setMultiSectionIds([])}
-                      className="rounded-md border border-white/[0.08] px-2 py-1 text-[11px] text-slate-300 hover:bg-white/[0.06]"
+                      className="rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-xs text-slate-300 hover:bg-white/[0.08]"
                     >
                       Bỏ chọn tất cả
                     </button>
                   </div>
                 </div>
-                <div className="max-h-56 overflow-y-auto space-y-1">
+
+                <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-1">
                   {sections.map(s => {
                     const checked = multiSectionIds.includes(s.id);
                     return (
@@ -230,7 +424,11 @@ export default function AiQuizModal({
                         key={s.id}
                         type="button"
                         onClick={() => toggleMultiSection(s.id)}
-                        className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-slate-200 hover:bg-white/[0.05]"
+                        className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm transition-colors ${
+                          checked
+                            ? 'bg-amber-500/12 text-amber-200'
+                            : 'text-slate-300 hover:bg-white/[0.05]'
+                        }`}
                       >
                         {checked ? (
                           <CheckSquare className="h-4 w-4 flex-shrink-0 text-amber-400" />
@@ -244,181 +442,10 @@ export default function AiQuizModal({
                 </div>
               </div>
             )}
-
-            {scopeType === 'topic' && (
-              <input
-                type="text"
-                value={topic}
-                onChange={e => setTopic(e.target.value)}
-                placeholder="VD: VPC Peering vs Transit Gateway, S3 Lifecycle & Glacier..."
-                className="mt-2.5 min-h-[44px] w-full rounded-xl border border-white/[0.1] bg-[#070A12] px-4 py-2.5 text-sm text-slate-200 placeholder-slate-500 outline-none focus:border-amber-500/60"
-              />
-            )}
           </div>
 
-          {/* Difficulty & Question Count */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">
-                Độ khó
-              </label>
-              <div className="grid grid-cols-3 gap-2">
-                {[
-                  { id: 'easy', label: 'Dễ' },
-                  { id: 'medium', label: 'Chuẩn thi' },
-                  { id: 'hard', label: 'Khó' }
-                ].map(d => (
-                  <button
-                    key={d.id}
-                    type="button"
-                    onClick={() => setDifficulty(d.id as typeof difficulty)}
-                    className={`min-h-[42px] rounded-xl border py-2 font-medium transition-colors ${
-                      difficulty === d.id
-                        ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
-                        : 'border-white/[0.08] bg-white/[0.03] text-slate-300 hover:bg-white/[0.06]'
-                    }`}
-                  >
-                    {d.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">
-                Số câu hỏi
-              </label>
-              <div className="grid grid-cols-4 gap-2">
-                {[5, 10, 15, 20].map(n => (
-                  <button
-                    key={n}
-                    type="button"
-                    onClick={() => setQuestionCount(n)}
-                    className={`min-h-[42px] rounded-xl border py-2 font-mono font-medium transition-colors ${
-                      questionCount === n
-                        ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
-                        : 'border-white/[0.08] bg-white/[0.03] text-slate-300 hover:bg-white/[0.06]'
-                    }`}
-                  >
-                    {n}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {/* Question Type & Style */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">
-                Loại câu hỏi
-              </label>
-              <div className="grid grid-cols-3 gap-2">
-                {[
-                  { id: 'mixed', label: 'Hỗn hợp' },
-                  { id: 'single', label: '1 đáp án' },
-                  { id: 'multi', label: 'Nhiều đáp án' }
-                ].map(qt => (
-                  <button
-                    key={qt.id}
-                    type="button"
-                    onClick={() => setQuestionType(qt.id as typeof questionType)}
-                    className={`min-h-[42px] rounded-xl border px-2 py-2 text-xs sm:text-sm font-medium transition-colors ${
-                      questionType === qt.id
-                        ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
-                        : 'border-white/[0.08] bg-white/[0.03] text-slate-300 hover:bg-white/[0.06]'
-                    }`}
-                  >
-                    {qt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">
-                Phong cách
-              </label>
-              <div className="grid grid-cols-2 gap-2">
-                {[
-                  { id: 'scenario', label: 'Tình huống (Scenario)' },
-                  { id: 'concept', label: 'Kiến thức (Concept)' }
-                ].map(st => (
-                  <button
-                    key={st.id}
-                    type="button"
-                    onClick={() => setStyle(st.id as typeof style)}
-                    className={`min-h-[42px] rounded-xl border px-2.5 py-2 text-xs sm:text-sm font-medium transition-colors ${
-                      style === st.id
-                        ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
-                        : 'border-white/[0.08] bg-white/[0.03] text-slate-300 hover:bg-white/[0.06]'
-                    }`}
-                  >
-                    {st.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {/* Language */}
-          <div>
-            <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Ngôn ngữ
-            </label>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-              {[
-                { id: 'bilingual', label: 'Song ngữ (Đề Anh · Giải thích Việt)' },
-                { id: 'en', label: 'Tiếng Anh (Chuẩn đề thi AWS)' },
-                { id: 'vi', label: 'Tiếng Việt' }
-              ].map(lang => (
-                <button
-                  key={lang.id}
-                  type="button"
-                  onClick={() => setLanguage(lang.id as typeof language)}
-                  className={`min-h-[42px] rounded-xl border px-3 py-2 text-xs sm:text-sm font-medium transition-colors ${
-                    language === lang.id
-                      ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
-                      : 'border-white/[0.08] bg-white/[0.03] text-slate-300 hover:bg-white/[0.06]'
-                  }`}
-                >
-                  {lang.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Model AI */}
-          <div>
-            <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Model AI
-            </label>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {MODEL_OPTIONS.map(m => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => setModel(m.id)}
-                  className={`flex min-h-[46px] flex-col items-start justify-center rounded-xl border px-3.5 py-2 text-left transition-colors ${
-                    model === m.id
-                      ? 'border-amber-500/60 bg-amber-500/15 text-amber-200'
-                      : 'border-white/[0.08] bg-white/[0.03] text-slate-300 hover:bg-white/[0.06]'
-                  }`}
-                >
-                  <span className="text-xs font-semibold leading-tight">{m.label}</span>
-                  <span className="mt-0.5 text-[11px] text-slate-400">{m.price}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {error && (
-            <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
-              {error}
-            </div>
-          )}
-
-          <div className="flex items-center justify-end gap-3 border-t border-white/[0.08] pt-4">
+          {/* Footer */}
+          <div className="flex flex-shrink-0 items-center justify-end gap-3 border-t border-white/[0.08] px-6 py-4 text-sm">
             <button
               type="button"
               disabled={generating}
