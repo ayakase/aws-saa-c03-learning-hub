@@ -901,15 +901,14 @@ export default function ScriptPanel({
                 }}
                 aria-label="Chọn model AI"
                 title="Model này được dùng chung với AI Quiz"
-                className="min-w-0 max-w-[70%] rounded-md border border-white/[0.1] bg-[#090D16] px-2.5 py-1 text-xs text-slate-200 outline-none focus:border-amber-500/60"
+                className="w-full min-w-0 rounded-md border border-white/[0.1] bg-[#090D16] px-2.5 py-1 text-xs text-slate-200 outline-none focus:border-amber-500/60"
               >
                 {AI_MODEL_OPTIONS.map(m => (
                   <option key={m.id} value={m.id}>
-                    {m.label} ({m.price} per 1M tokens)
+                    {m.label} ({m.price} per 1M input/output tokens)
                   </option>
                 ))}
               </select>
-              <span className="text-[10px] text-slate-500">Enter gửi · Shift+Enter xuống dòng</span>
             </div>
 
             <div className="flex items-stretch gap-2">
