@@ -32,8 +32,7 @@ export default function AiQuizModal({
   authCode,
   onGenerated
 }: AiQuizModalProps) {
-  const [scopeType, setScopeType] = useState<'lesson' | 'section' | 'multi_section' | 'topic'>('lesson');
-  const [selectedSectionId, setSelectedSectionId] = useState<string>('');
+  const [scopeType, setScopeType] = useState<'lesson' | 'multi_section' | 'topic'>('lesson');
   const [multiSectionIds, setMultiSectionIds] = useState<string[]>([]);
   const [topic, setTopic] = useState<string>('');
   const [difficulty, setDifficulty] = useState<'easy' | 'medium' | 'hard'>('medium');
@@ -50,11 +49,11 @@ export default function AiQuizModal({
     setError(null);
     if (currentLesson) {
       const secId = currentLesson.id.split('/')[0];
-      setSelectedSectionId(secId);
-      setScopeType(currentLesson.type === 'video' ? 'lesson' : 'section');
+      setMultiSectionIds([secId]);
+      setScopeType(currentLesson.type === 'video' ? 'lesson' : 'multi_section');
     } else if (sections.length > 0) {
-      setSelectedSectionId(sections[0].id);
-      setScopeType('section');
+      setMultiSectionIds([sections[0].id]);
+      setScopeType('multi_section');
     }
   }, [isOpen, currentLesson, sections]);
 
@@ -83,12 +82,7 @@ export default function AiQuizModal({
         body: JSON.stringify({
           scopeType,
           lessonId: currentLesson?.id || null,
-          sectionIds:
-            scopeType === 'section'
-              ? [selectedSectionId]
-              : scopeType === 'multi_section'
-              ? multiSectionIds
-              : [],
+          sectionIds: scopeType === 'multi_section' ? multiSectionIds : [],
           topic: topic.trim(),
           completedIds,
           difficulty,
@@ -166,11 +160,10 @@ export default function AiQuizModal({
             <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">
               Phạm vi nội dung (Scope)
             </label>
-            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            <div className="grid grid-cols-3 gap-2.5">
               {[
                 { id: 'lesson', label: 'Bài hiện tại', disabled: !currentLesson || currentLesson.type !== 'video' },
-                { id: 'section', label: '1 Chương', disabled: sections.length === 0 },
-                { id: 'multi_section', label: 'Tổng hợp', disabled: sections.length === 0 },
+                { id: 'multi_section', label: 'Theo Chương', disabled: sections.length === 0 },
                 { id: 'topic', label: 'Chủ đề tự nhập', disabled: false }
               ].map(opt => (
                 <button
@@ -195,43 +188,53 @@ export default function AiQuizModal({
               </p>
             )}
 
-            {scopeType === 'section' && (
-              <select
-                value={selectedSectionId}
-                onChange={e => setSelectedSectionId(e.target.value)}
-                className="mt-2.5 min-h-[44px] w-full rounded-xl border border-white/[0.1] bg-[#070A12] px-3.5 py-2.5 text-sm text-slate-200 outline-none focus:border-amber-500/60"
-              >
-                {sections.map(s => (
-                  <option key={s.id} value={s.id}>
-                    {s.title}
-                  </option>
-                ))}
-              </select>
-            )}
-
             {scopeType === 'multi_section' && (
-              <div className="mt-2.5 max-h-56 overflow-y-auto rounded-xl border border-white/[0.08] bg-[#070A12] p-2.5 space-y-1">
-                <p className="px-2 pb-1.5 text-xs text-slate-400">
-                  Tick chọn nhiều chương (nếu để trống sẽ tự lấy các bài đã hoàn thành: {completedIds.length} bài):
-                </p>
-                {sections.map(s => {
-                  const checked = multiSectionIds.includes(s.id);
-                  return (
+              <div className="mt-2.5 rounded-xl border border-white/[0.08] bg-[#070A12] p-2.5">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2 px-1">
+                  <span className="text-xs text-slate-400">
+                    {multiSectionIds.length > 0
+                      ? `Đã chọn ${multiSectionIds.length} chương`
+                      : `Đang lấy theo ${completedIds.length} bài đã hoàn thành`}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    {currentLesson && (
+                      <button
+                        type="button"
+                        onClick={() => setMultiSectionIds([currentLesson.id.split('/')[0]])}
+                        className="rounded-md border border-white/[0.08] px-2 py-1 text-[11px] text-slate-300 hover:bg-white/[0.06]"
+                      >
+                        Chỉ chương hiện tại
+                      </button>
+                    )}
                     <button
-                      key={s.id}
                       type="button"
-                      onClick={() => toggleMultiSection(s.id)}
-                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-slate-200 hover:bg-white/[0.05]"
+                      onClick={() => setMultiSectionIds([])}
+                      className="rounded-md border border-white/[0.08] px-2 py-1 text-[11px] text-slate-300 hover:bg-white/[0.06]"
                     >
-                      {checked ? (
-                        <CheckSquare className="h-4 w-4 flex-shrink-0 text-amber-400" />
-                      ) : (
-                        <Square className="h-4 w-4 flex-shrink-0 text-slate-500" />
-                      )}
-                      <span className="truncate">{s.title}</span>
+                      Bỏ chọn ({completedIds.length} bài đã học)
                     </button>
-                  );
-                })}
+                  </div>
+                </div>
+                <div className="max-h-56 overflow-y-auto space-y-1">
+                  {sections.map(s => {
+                    const checked = multiSectionIds.includes(s.id);
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => toggleMultiSection(s.id)}
+                        className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-slate-200 hover:bg-white/[0.05]"
+                      >
+                        {checked ? (
+                          <CheckSquare className="h-4 w-4 flex-shrink-0 text-amber-400" />
+                        ) : (
+                          <Square className="h-4 w-4 flex-shrink-0 text-slate-500" />
+                        )}
+                        <span className="truncate">{s.title}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             )}
 
