@@ -141,7 +141,7 @@ export default function AiQuizModal({
     >
       <div
         className={`flex w-full flex-col rounded-2xl border border-white/[0.1] bg-[#0B101D] shadow-2xl transition-all max-h-[90vh] ${
-          isSplitView ? 'max-w-5xl md:h-[85vh]' : 'max-w-3xl'
+          isSplitView ? 'max-w-6xl md:h-[85vh]' : 'max-w-3xl'
         }`}
         onClick={e => e.stopPropagation()}
       >
@@ -169,7 +169,7 @@ export default function AiQuizModal({
             }`}
           >
             {/* Left Column: Quiz Settings */}
-            <div className="flex-1 min-h-0 overflow-y-auto space-y-5 p-6 text-sm">
+            <div className="flex-1 min-w-0 min-h-0 overflow-y-auto space-y-5 p-6 text-sm">
               {/* Scope Selector */}
               <div>
                 <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">
@@ -406,7 +406,7 @@ export default function AiQuizModal({
 
             {/* Right Column: Full-height Section Picker */}
             {isSplitView && (
-              <div className="flex w-full md:w-[400px] lg:w-[440px] flex-shrink-0 flex-col bg-[#070A12] min-h-[260px] md:min-h-0">
+              <div className="flex w-full md:flex-1 md:min-w-0 flex-col bg-[#070A12] min-h-[260px] md:min-h-0">
                 <div className="flex flex-shrink-0 flex-col gap-2 border-b border-white/[0.08] px-4 py-3">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
