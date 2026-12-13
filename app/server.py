@@ -51,6 +51,118 @@ def load_quiz(lesson_id):
             print(f"[WARN] Failed fallback quiz extraction for {lesson_id}: {e}")
     return None
 
+
+def read_plain_subtitle(rel_path):
+    safe_path = os.path.abspath(os.path.join(BASE_DIR, rel_path))
+    if not safe_path.startswith(BASE_DIR) or not os.path.isfile(safe_path):
+        return ""
+    try:
+        with open(safe_path, "r", encoding="utf-8", errors="ignore") as f:
+            lines = []
+            for raw in f:
+                s = raw.strip()
+                if not s or s.startswith("WEBVTT") or s.startswith("NOTE") or "-->" in s or s.isdigit():
+                    continue
+                lines.append(re.sub(r"<[^>]+>", "", s))
+            return " ".join(lines)
+    except Exception:
+        return ""
+
+
+def _pick_subtitle_track(subtitles, preferred_lang="en"):
+    if not subtitles:
+        return None
+    for sub in subtitles:
+        if sub.get("lang") == preferred_lang:
+            return sub
+    for sub in subtitles:
+        if sub.get("lang") == "en":
+            return sub
+    return subtitles[0]
+
+
+def gather_quiz_context(scope_type, lesson_id=None, section_ids=None, topic="", completed_ids=None, search_fn=None):
+    course = scan_course()
+    sections = course.get("sections", [])
+    chunks = []
+    scope_label = ""
+    max_chars = 45000
+
+    if scope_type == "lesson" and lesson_id:
+        for sec in sections:
+            for l in sec.get("lessons", []):
+                if l.get("id") == lesson_id:
+                    scope_label = l.get("title") or lesson_id
+                    track = _pick_subtitle_track(l.get("subtitles"))
+                    if track:
+                        txt = read_plain_subtitle(track["path"])
+                        if txt:
+                            chunks.append(f"### {l['title']}\n{txt}")
+                    break
+    elif scope_type == "section" and section_ids:
+        target_id = section_ids[0]
+        for sec in sections:
+            if sec.get("id") == target_id:
+                scope_label = sec.get("title") or target_id
+                for l in sec.get("lessons", []):
+                    track = _pick_subtitle_track(l.get("subtitles"))
+                    if track:
+                        txt = read_plain_subtitle(track["path"])
+                        if txt:
+                            chunks.append(f"### {l['title']}\n{txt}")
+                break
+    elif scope_type == "multi_section":
+        sec_set = set(section_ids or [])
+        comp_set = set(completed_ids or [])
+        labels = []
+        for sec in sections:
+            if sec_set and sec.get("id") not in sec_set:
+                continue
+            sec_added = False
+            for l in sec.get("lessons", []):
+                if not sec_set and comp_set and l.get("id") not in comp_set:
+                    continue
+                track = _pick_subtitle_track(l.get("subtitles"))
+                if track:
+                    txt = read_plain_subtitle(track["path"])
+                    if txt:
+                        chunks.append(f"### [{sec['title']}] {l['title']}\n{txt[:3500]}")
+                        sec_added = True
+                if sum(len(c) for c in chunks) >= max_chars:
+                    break
+            if sec_added:
+                labels.append(sec.get("title") or sec.get("id"))
+            if sum(len(c) for c in chunks) >= max_chars:
+                break
+        scope_label = ", ".join(labels[:3]) + (f" (+{len(labels) - 3})" if len(labels) > 3 else "") if labels else "Completed Lessons"
+    elif scope_type == "topic" and topic:
+        scope_label = topic.strip()
+        if search_fn:
+            try:
+                es_res = search_fn(scope_label, lang="en")
+                for hit in (es_res.get("results") or [])[:20]:
+                    snippet = re.sub(r"<[^>]+>", "", hit.get("snippet") or "")
+                    chunks.append(f"- [{hit.get('lessonTitle', '')}] {snippet}")
+            except Exception:
+                pass
+        if not chunks:
+            kw = scope_label.lower()
+            for sec in sections:
+                for l in sec.get("lessons", []):
+                    if kw in (l.get("title") or "").lower() or kw in (sec.get("title") or "").lower():
+                        track = _pick_subtitle_track(l.get("subtitles"))
+                        if track:
+                            txt = read_plain_subtitle(track["path"])
+                            if txt:
+                                chunks.append(f"### {l['title']}\n{txt[:4000]}")
+                    if sum(len(c) for c in chunks) >= max_chars:
+                        break
+
+    context_text = "\n\n".join(chunks)[:max_chars]
+    if not context_text and scope_type == "topic" and topic:
+        context_text = f"Topic: {topic}. Generate AWS SAA-C03 exam questions covering this topic thoroughly."
+    return context_text, scope_label or "AWS SAA-C03"
+
 mimetypes.add_type("video/mp4", ".mp4")
 mimetypes.add_type("application/pdf", ".pdf")
 mimetypes.add_type("text/html", ".html")
@@ -418,6 +530,49 @@ class StudyTrackerHandler(SimpleHTTPRequestHandler):
                 self.send_json({"error": str(e)}, status=404)
             except ValueError as e:
                 self.send_json({"error": str(e)}, status=400)
+            except RuntimeError as e:
+                self.send_json({"error": str(e)}, status=502)
+            except Exception as e:
+                self.send_json({"error": str(e)}, status=500)
+        elif path == "/api/ai-quiz/generate":
+            content_len = int(self.headers.get("Content-Length", 0))
+            body = self.rfile.read(content_len) if content_len > 0 else b"{}"
+            try:
+                payload = json.loads(body.decode("utf-8"))
+                scope_type = payload.get("scopeType") or "lesson"
+                lesson_id = payload.get("lessonId")
+                section_ids = payload.get("sectionIds") or []
+                topic = (payload.get("topic") or "").strip()
+                completed_ids = payload.get("completedIds") or []
+
+                context_text, scope_label = gather_quiz_context(
+                    scope_type=scope_type,
+                    lesson_id=lesson_id,
+                    section_ids=section_ids,
+                    topic=topic,
+                    completed_ids=completed_ids,
+                    search_fn=self.search_subtitles,
+                )
+                if not context_text:
+                    self.send_json({"error": "Không tìm thấy nội dung subtitle cho phạm vi đã chọn."}, status=400)
+                    return
+
+                quiz_data = chat_service.generate_quiz(
+                    context_text=context_text,
+                    scope_label=scope_label,
+                    difficulty=payload.get("difficulty") or "medium",
+                    question_count=int(payload.get("questionCount") or 5),
+                    question_type=payload.get("questionType") or "mixed",
+                    language=payload.get("language") or "en",
+                    style=payload.get("style") or "scenario",
+                    model_override=payload.get("model"),
+                )
+                self.send_json({
+                    "quiz": quiz_data,
+                    "scopeType": scope_type,
+                    "scopeLabel": scope_label,
+                    "difficulty": payload.get("difficulty") or "medium",
+                })
             except RuntimeError as e:
                 self.send_json({"error": str(e)}, status=502)
             except Exception as e:

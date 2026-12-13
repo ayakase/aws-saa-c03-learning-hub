@@ -1,0 +1,390 @@
+import React, { useEffect, useState } from 'react';
+import { Sparkles, X, Loader2, CheckSquare, Square } from 'lucide-react';
+import { Lesson, QuizMeta, QuizPayload, Section } from './types';
+
+interface AiQuizModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  sections: Section[];
+  currentLesson: Lesson | null;
+  completedIds: string[];
+  quizzesApiUrl: string;
+  authCode: string;
+  onGenerated: (quiz: QuizPayload, meta: QuizMeta) => void;
+}
+
+const MODEL_OPTIONS = [
+  { id: 'google/gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash Lite ($0.25/$1.50)' },
+  { id: 'google/gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite ($0.30/$2.50)' },
+  { id: 'google/gemma-4-31b-it:free', label: 'Gemma 4 31B (Free)' },
+  { id: 'openai/gpt-5-nano', label: 'GPT-5 Nano ($0.05/$0.40)' },
+  { id: 'openai/gpt-5.4-nano', label: 'GPT-5.4 Nano ($0.20/$1.25)' },
+  { id: 'openai/gpt-oss-20b', label: 'OpenAI gpt-oss-20b ($0.03/$0.13)' }
+];
+
+export default function AiQuizModal({
+  isOpen,
+  onClose,
+  sections,
+  currentLesson,
+  completedIds,
+  quizzesApiUrl,
+  authCode,
+  onGenerated
+}: AiQuizModalProps) {
+  const [scopeType, setScopeType] = useState<'lesson' | 'section' | 'multi_section' | 'topic'>('lesson');
+  const [selectedSectionId, setSelectedSectionId] = useState<string>('');
+  const [multiSectionIds, setMultiSectionIds] = useState<string[]>([]);
+  const [topic, setTopic] = useState<string>('');
+  const [difficulty, setDifficulty] = useState<'easy' | 'medium' | 'hard'>('medium');
+  const [questionCount, setQuestionCount] = useState<number>(5);
+  const [questionType, setQuestionType] = useState<'mixed' | 'single' | 'multi'>('mixed');
+  const [language, setLanguage] = useState<'en' | 'vi' | 'bilingual'>('bilingual');
+  const [style, setStyle] = useState<'scenario' | 'concept'>('scenario');
+  const [model, setModel] = useState<string>('google/gemini-3.1-flash-lite');
+  const [generating, setGenerating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setError(null);
+    if (currentLesson) {
+      const secId = currentLesson.id.split('/')[0];
+      setSelectedSectionId(secId);
+      setScopeType(currentLesson.type === 'video' ? 'lesson' : 'section');
+    } else if (sections.length > 0) {
+      setSelectedSectionId(sections[0].id);
+      setScopeType('section');
+    }
+  }, [isOpen, currentLesson, sections]);
+
+  if (!isOpen) return null;
+
+  const toggleMultiSection = (secId: string) => {
+    setMultiSectionIds(prev =>
+      prev.includes(secId) ? prev.filter(id => id !== secId) : [...prev, secId]
+    );
+  };
+
+  const handleGenerate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+
+    if (scopeType === 'topic' && !topic.trim()) {
+      setError('Vui lòng nhập chủ đề cần tạo quiz.');
+      return;
+    }
+
+    setGenerating(true);
+    try {
+      const genRes = await fetch('/api/ai-quiz/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          scopeType,
+          lessonId: currentLesson?.id || null,
+          sectionIds:
+            scopeType === 'section'
+              ? [selectedSectionId]
+              : scopeType === 'multi_section'
+              ? multiSectionIds
+              : [],
+          topic: topic.trim(),
+          completedIds,
+          difficulty,
+          questionCount,
+          questionType,
+          language,
+          style,
+          model
+        })
+      });
+
+      const genData = await genRes.json();
+      if (!genRes.ok || !genData.quiz) {
+        throw new Error(genData.error || `Lỗi tạo quiz (${genRes.status})`);
+      }
+
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (authCode) headers['Authorization'] = `Bearer ${authCode}`;
+
+      const saveRes = await fetch(quizzesApiUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          id: genData.quiz.lessonId,
+          title: genData.quiz.title,
+          source: 'ai',
+          difficulty: genData.difficulty || difficulty,
+          scopeType: genData.scopeType || scopeType,
+          scopeLabel: genData.scopeLabel || '',
+          quiz: genData.quiz
+        })
+      });
+
+      const saveData = await saveRes.json();
+      if (!saveRes.ok || !saveData.quiz) {
+        throw new Error(saveData.error || `Lỗi lưu quiz lên D1 (${saveRes.status})`);
+      }
+
+      onGenerated(saveData.data || genData.quiz, saveData.quiz);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không thể tạo quiz AI.');
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+      onClick={() => !generating && onClose()}
+    >
+      <div
+        className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-xl border border-white/[0.1] bg-[#0B101D] shadow-2xl"
+        onClick={e => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
+          <div className="flex items-center gap-2">
+            <Sparkles className="h-4 w-4 text-amber-400" />
+            <h3 className="text-sm font-semibold text-slate-100">Tạo Quiz bằng AI & Lưu lên D1</h3>
+          </div>
+          <button
+            type="button"
+            disabled={generating}
+            onClick={onClose}
+            className="rounded-md p-1 text-slate-400 hover:bg-white/[0.06] hover:text-slate-100 disabled:opacity-40"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <form onSubmit={handleGenerate} className="space-y-4 p-5 text-xs">
+          {/* Scope Selector */}
+          <div>
+            <label className="mb-1.5 block font-semibold text-slate-300">Phạm vi nội dung (Scope)</label>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {[
+                { id: 'lesson', label: 'Bài hiện tại', disabled: !currentLesson || currentLesson.type !== 'video' },
+                { id: 'section', label: '1 Chương', disabled: sections.length === 0 },
+                { id: 'multi_section', label: 'Tổng hợp', disabled: sections.length === 0 },
+                { id: 'topic', label: 'Chủ đề tự nhập', disabled: false }
+              ].map(opt => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  disabled={opt.disabled}
+                  onClick={() => setScopeType(opt.id as typeof scopeType)}
+                  className={`rounded-lg border px-2.5 py-2 text-center font-medium transition-colors disabled:opacity-40 ${
+                    scopeType === opt.id
+                      ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
+                      : 'border-white/[0.08] bg-white/[0.03] text-slate-300 hover:bg-white/[0.06]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            {scopeType === 'lesson' && currentLesson && (
+              <p className="mt-2 rounded-md border border-white/[0.06] bg-[#070A12] px-3 py-2 text-slate-300 truncate">
+                Bài: <span className="text-amber-300 font-medium">{currentLesson.title}</span>
+              </p>
+            )}
+
+            {scopeType === 'section' && (
+              <select
+                value={selectedSectionId}
+                onChange={e => setSelectedSectionId(e.target.value)}
+                className="mt-2 w-full rounded-lg border border-white/[0.1] bg-[#070A12] px-3 py-2 text-slate-200 outline-none focus:border-amber-500/60"
+              >
+                {sections.map(s => (
+                  <option key={s.id} value={s.id}>
+                    {s.title}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {scopeType === 'multi_section' && (
+              <div className="mt-2 max-h-36 overflow-y-auto rounded-lg border border-white/[0.08] bg-[#070A12] p-2 space-y-1">
+                <p className="px-1 pb-1 text-[11px] text-slate-400">
+                  Tick chọn nhiều chương (nếu để trống sẽ tự lấy các bài đã hoàn thành: {completedIds.length} bài):
+                </p>
+                {sections.map(s => {
+                  const checked = multiSectionIds.includes(s.id);
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => toggleMultiSection(s.id)}
+                      className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-slate-200 hover:bg-white/[0.05]"
+                    >
+                      {checked ? (
+                        <CheckSquare className="h-3.5 w-3.5 flex-shrink-0 text-amber-400" />
+                      ) : (
+                        <Square className="h-3.5 w-3.5 flex-shrink-0 text-slate-500" />
+                      )}
+                      <span className="truncate">{s.title}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {scopeType === 'topic' && (
+              <input
+                type="text"
+                value={topic}
+                onChange={e => setTopic(e.target.value)}
+                placeholder="VD: VPC Peering vs Transit Gateway, S3 Lifecycle & Glacier..."
+                className="mt-2 w-full rounded-lg border border-white/[0.1] bg-[#070A12] px-3 py-2 text-slate-200 placeholder-slate-500 outline-none focus:border-amber-500/60"
+              />
+            )}
+          </div>
+
+          {/* Difficulty & Question Count */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1.5 block font-semibold text-slate-300">Độ khó</label>
+              <div className="grid grid-cols-3 gap-1.5">
+                {[
+                  { id: 'easy', label: 'Dễ' },
+                  { id: 'medium', label: 'Chuẩn thi' },
+                  { id: 'hard', label: 'Khó' }
+                ].map(d => (
+                  <button
+                    key={d.id}
+                    type="button"
+                    onClick={() => setDifficulty(d.id as typeof difficulty)}
+                    className={`rounded-lg border py-1.5 font-medium transition-colors ${
+                      difficulty === d.id
+                        ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
+                        : 'border-white/[0.08] bg-white/[0.03] text-slate-300 hover:bg-white/[0.06]'
+                    }`}
+                  >
+                    {d.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block font-semibold text-slate-300">Số câu hỏi</label>
+              <div className="grid grid-cols-4 gap-1.5">
+                {[5, 10, 15, 20].map(n => (
+                  <button
+                    key={n}
+                    type="button"
+                    onClick={() => setQuestionCount(n)}
+                    className={`rounded-lg border py-1.5 font-mono font-medium transition-colors ${
+                      questionCount === n
+                        ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
+                        : 'border-white/[0.08] bg-white/[0.03] text-slate-300 hover:bg-white/[0.06]'
+                    }`}
+                  >
+                    {n}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Question Type & Style */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1.5 block font-semibold text-slate-300">Loại câu hỏi</label>
+              <select
+                value={questionType}
+                onChange={e => setQuestionType(e.target.value as typeof questionType)}
+                className="w-full rounded-lg border border-white/[0.1] bg-[#070A12] px-3 py-2 text-slate-200 outline-none focus:border-amber-500/60"
+              >
+                <option value="mixed">Hỗn hợp (Single + Multi-select)</option>
+                <option value="single">Chỉ Single-choice (1 đáp án)</option>
+                <option value="multi">Chỉ Multi-select (2-3 đáp án)</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block font-semibold text-slate-300">Phong cách</label>
+              <select
+                value={style}
+                onChange={e => setStyle(e.target.value as typeof style)}
+                className="w-full rounded-lg border border-white/[0.1] bg-[#070A12] px-3 py-2 text-slate-200 outline-none focus:border-amber-500/60"
+              >
+                <option value="scenario">Tình huống thực tế (Scenario)</option>
+                <option value="concept">Hỏi nhanh kiến thức (Concept)</option>
+              </select>
+            </div>
+          </div>
+
+          {/* Language & Model */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1.5 block font-semibold text-slate-300">Ngôn ngữ</label>
+              <select
+                value={language}
+                onChange={e => setLanguage(e.target.value as typeof language)}
+                className="w-full rounded-lg border border-white/[0.1] bg-[#070A12] px-3 py-2 text-slate-200 outline-none focus:border-amber-500/60"
+              >
+                <option value="bilingual">Song ngữ (Đề Anh, Giải thích Việt)</option>
+                <option value="en">Tiếng Anh (Chuẩn đề thi AWS)</option>
+                <option value="vi">Tiếng Việt</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block font-semibold text-slate-300">Model AI</label>
+              <select
+                value={model}
+                onChange={e => setModel(e.target.value)}
+                className="w-full rounded-lg border border-white/[0.1] bg-[#070A12] px-3 py-2 text-slate-200 outline-none focus:border-amber-500/60"
+              >
+                {MODEL_OPTIONS.map(m => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {error && (
+            <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-red-300">
+              {error}
+            </div>
+          )}
+
+          <div className="flex items-center justify-end gap-2 border-t border-white/[0.08] pt-3">
+            <button
+              type="button"
+              disabled={generating}
+              onClick={onClose}
+              className="rounded-lg border border-white/[0.1] px-3.5 py-2 font-medium text-slate-300 hover:bg-white/[0.06] disabled:opacity-40"
+            >
+              Hủy
+            </button>
+            <button
+              type="submit"
+              disabled={generating}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-4 py-2 font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-60"
+            >
+              {generating ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span>Đang tạo & lưu lên D1...</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>Tạo Quiz & Lưu D1</span>
+                </>
+              )}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

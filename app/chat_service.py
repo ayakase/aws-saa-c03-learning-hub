@@ -238,7 +238,7 @@ def delete_conversation(conv_id: str) -> bool:
             conn.close()
 
 
-def _call_openrouter(messages: List[Dict[str, str]], model: str) -> str:
+def _call_openrouter(messages: List[Dict[str, str]], model: str, timeout: int = 60) -> str:
     load_dotenv()
     api_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
     if not api_key:
@@ -260,7 +260,7 @@ def _call_openrouter(messages: List[Dict[str, str]], model: str) -> str:
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
             body = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         err_body = e.read().decode("utf-8", errors="replace")
@@ -482,4 +482,159 @@ def stream_message(conv_id: str, user_content: str, model_override: Optional[str
         "type": "done",
         "assistantMessage": saved["assistantMessage"],
         "conversation": saved["conversation"],
+    }
+
+
+def _ensure_html(text: str) -> str:
+    s = (text or "").strip()
+    if not s:
+        return "<p></p>"
+    if s.startswith("<"):
+        return s
+    return f"<p>{s}</p>"
+
+
+def _strip_code_fences(raw: str) -> str:
+    s = raw.strip()
+    if s.startswith("```"):
+        lines = s.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        s = "\n".join(lines).strip()
+    return s
+
+
+def generate_quiz(
+    context_text: str,
+    scope_label: str,
+    difficulty: str = "medium",
+    question_count: int = 5,
+    question_type: str = "mixed",
+    language: str = "en",
+    style: str = "scenario",
+    model_override: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Generate a structured AWS SAA-C03 quiz JSON matching QuizPayload via OpenRouter."""
+    count = max(3, min(25, int(question_count or 5)))
+    chosen_model = (model_override or os.environ.get("OPENROUTER_MODEL") or DEFAULT_MODEL).strip()
+
+    diff_map = {
+        "easy": "Easy (Fundamentals: core definitions, service purposes, basic concepts).",
+        "medium": "Medium (Official AWS SAA-C03 exam standard: realistic architecture scenarios and trade-offs).",
+        "hard": "Hard (Tricky architect level: subtle service differences, limits/quotas, cost/performance/latency edge cases).",
+    }
+    qtype_map = {
+        "single": "All questions MUST be single-choice (1 correct answer, isMulti: false).",
+        "multi": "All questions MUST be multi-select (2 or 3 correct answers out of 4-5 options, isMulti: true).",
+        "mixed": "Mix single-choice (mostly, ~70-80%) and multi-select (~20-30%, 2 correct answers) like the real AWS SAA-C03 exam.",
+    }
+    lang_map = {
+        "en": "Write everything (title, questions, options, feedbacks, explanation) in English.",
+        "vi": "Write everything (title, questions, options, feedbacks, explanation) in natural Vietnamese (keep AWS service names in English).",
+        "bilingual": "Write questionHtml and answersHtml in English (matching real AWS exam terminology), and write feedbacksHtml and explanationHtml in clear Vietnamese.",
+    }
+    style_map = {
+        "scenario": "Scenario-based: frame questions around realistic company/architect requirements (availability, cost, security, scalability).",
+        "concept": "Concept-focused: direct, concise technical questions testing exact AWS facts and comparisons.",
+    }
+
+    system_prompt = (
+        "You are an expert AWS Certified Solutions Architect - Associate (SAA-C03) exam writer.\n"
+        "Generate a high-quality practice quiz based strictly on the provided course context (and accurate AWS SAA-C03 knowledge).\n"
+        "Return ONLY valid JSON (no markdown fences, no commentary) with this exact schema:\n"
+        "{\n"
+        '  "title": "Concise quiz title",\n'
+        '  "description": "1-sentence summary of what this quiz tests",\n'
+        '  "questions": [\n'
+        "    {\n"
+        '      "id": "q1",\n'
+        '      "isMulti": false,\n'
+        '      "questionHtml": "<p>Question text...</p>",\n'
+        '      "answersHtml": ["<p>Option A</p>", "<p>Option B</p>", "<p>Option C</p>", "<p>Option D</p>"],\n'
+        '      "feedbacksHtml": ["Why A is right/wrong", "Why B is right/wrong", "Why C is right/wrong", "Why D is right/wrong"],\n'
+        '      "correctIndices": [0],\n'
+        '      "explanationHtml": "<p>Overall takeaway...</p>"\n'
+        "    }\n"
+        "  ]\n"
+        "}"
+    )
+
+    user_prompt = (
+        f"Generate exactly {count} questions.\n"
+        f"- Scope: {scope_label}\n"
+        f"- Difficulty: {diff_map.get(difficulty, diff_map['medium'])}\n"
+        f"- Question type: {qtype_map.get(question_type, qtype_map['mixed'])}\n"
+        f"- Language: {lang_map.get(language, lang_map['en'])}\n"
+        f"- Style: {style_map.get(style, style_map['scenario'])}\n\n"
+        "Course Context:\n"
+        f"{context_text[:45000]}"
+    )
+
+    raw = _call_openrouter(
+        [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        chosen_model,
+        timeout=120,
+    )
+
+    cleaned = _strip_code_fences(raw)
+    try:
+        parsed = json.loads(cleaned)
+    except json.JSONDecodeError:
+        start = cleaned.find("{")
+        end = cleaned.rfind("}")
+        if start != -1 and end != -1 and end > start:
+            parsed = json.loads(cleaned[start : end + 1])
+        else:
+            raise RuntimeError("AI không trả về JSON hợp lệ.")
+
+    raw_questions = parsed.get("questions") or []
+    if not isinstance(raw_questions, list) or len(raw_questions) == 0:
+        raise RuntimeError("AI không tạo được câu hỏi nào.")
+
+    normalized_questions: List[Dict[str, Any]] = []
+    for idx, q in enumerate(raw_questions):
+        if not isinstance(q, dict):
+            continue
+        answers = [_ensure_html(str(a)) for a in (q.get("answersHtml") or []) if str(a).strip()]
+        if len(answers) < 2:
+            continue
+        raw_correct = [
+            int(i) for i in (q.get("correctIndices") or [])
+            if isinstance(i, (int, float)) and 0 <= int(i) < len(answers)
+        ]
+        if not raw_correct:
+            raw_correct = [0]
+        raw_correct = sorted(set(raw_correct))
+
+        raw_feedbacks = [str(f).strip() for f in (q.get("feedbacksHtml") or [])]
+        while len(raw_feedbacks) < len(answers):
+            raw_feedbacks.append("")
+        raw_feedbacks = raw_feedbacks[: len(answers)]
+
+        normalized_questions.append({
+            "id": str(q.get("id") or f"q{idx + 1}_{uuid.uuid4().hex[:6]}"),
+            "isMulti": bool(q.get("isMulti")) if len(raw_correct) == 1 else True,
+            "questionHtml": _ensure_html(str(q.get("questionHtml") or "")),
+            "answersHtml": answers,
+            "feedbacksHtml": raw_feedbacks,
+            "correctIndices": raw_correct,
+            "explanationHtml": _ensure_html(str(q.get("explanationHtml") or "")) if q.get("explanationHtml") else "",
+        })
+
+    if not normalized_questions:
+        raise RuntimeError("Dữ liệu câu hỏi AI trả về không hợp lệ.")
+
+    quiz_id = f"ai-quiz/{uuid.uuid4().hex[:12]}"
+    return {
+        "lessonId": quiz_id,
+        "quizId": None,
+        "title": str(parsed.get("title") or f"AI Quiz: {scope_label}").strip(),
+        "description": str(parsed.get("description") or "").strip(),
+        "passPercent": 70,
+        "questions": normalized_questions,
     }

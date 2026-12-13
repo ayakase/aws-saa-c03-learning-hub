@@ -55,6 +55,18 @@ export interface QuizPayload {
   questions: QuizQuestionData[];
 }
 
+export interface QuizMeta {
+  id: string;
+  title: string;
+  source: string;
+  difficulty?: string | null;
+  scopeType?: string | null;
+  scopeLabel?: string | null;
+  questionCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface QuizQuestionState {
   selectedIndices?: number[];
   answers?: string[];

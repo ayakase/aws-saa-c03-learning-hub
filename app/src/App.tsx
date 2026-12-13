@@ -7,7 +7,6 @@ import {
   FileText,
   ExternalLink,
   Search,
-  Download,
   ChevronDown,
   ChevronRight,
   Clock,
@@ -27,10 +26,13 @@ import {
 } from 'lucide-react';
 import { useContainer, findGestureCoordinator } from '@videojs/react';
 import { VideoPlayer, VideoSkin, Video } from '@videojs/react/video';
-import { CourseData, ProgressData, Lesson, Section, SubtitleSearchResult, QuizResult } from './types';
+import { CourseData, ProgressData, Lesson, Section, SubtitleSearchResult, QuizResult, QuizMeta, QuizPayload } from './types';
 
 const PROGRESS_API_URL = import.meta.env.VITE_PROGRESS_API_URL || '/api/progress';
 const PROGRESS_AUTH_CODE = import.meta.env.VITE_PROGRESS_AUTH_CODE || '';
+const QUIZZES_API_URL = PROGRESS_API_URL.startsWith('http')
+  ? `${PROGRESS_API_URL.replace(/\/api\/progress\/?$/, '')}/api/quizzes`
+  : '/api/quizzes';
 
 function getProgressHeaders(includeJson = false): Record<string, string> {
   const headers: Record<string, string> = {};
@@ -47,6 +49,7 @@ function getProgressBeaconUrl(): string {
 }
 import QuizView from './QuizView';
 import ScriptPanel from './ScriptPanel';
+import AiQuizModal from './AiQuizModal';
 
 function FullSurfaceFullscreenGesture() {
   const container = useContainer();
@@ -143,6 +146,11 @@ export default function App() {
   }, []);
   const [saveStatus, setSaveStatus] = useState<'saved' | 'saving'>('saved');
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
+  const [showAiQuizModal, setShowAiQuizModal] = useState(false);
+  const [aiQuizzes, setAiQuizzes] = useState<QuizMeta[]>([]);
+  const [aiQuizzesExpanded, setAiQuizzesExpanded] = useState(true);
+  const [activeAiQuiz, setActiveAiQuiz] = useState<QuizMeta | null>(null);
+  const [preloadedAiQuiz, setPreloadedAiQuiz] = useState<QuizPayload | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [customSubUrl, setCustomSubUrl] = useState<string | null>(null);
@@ -265,6 +273,21 @@ export default function App() {
           const secId = initial.id.split('/')[0];
           setExpandedSections({ [secId]: true });
         }
+
+        // Load saved AI quizzes from D1
+        try {
+          const qUrl = new URL(QUIZZES_API_URL, window.location.origin);
+          qUrl.searchParams.set('source', 'ai');
+          const qRes = await fetch(qUrl.toString(), { headers: getProgressHeaders() });
+          if (qRes.ok) {
+            const qData = await qRes.json();
+            if (Array.isArray(qData.quizzes)) {
+              setAiQuizzes(qData.quizzes);
+            }
+          }
+        } catch {
+          // Ignore AI quiz list load failure
+        }
       } catch (err) {
         console.error('Failed to load course data:', err);
       }
@@ -356,6 +379,8 @@ export default function App() {
     }
     restoredLessonRef.current = null;
     setCustomSubUrl(null);
+    setActiveAiQuiz(null);
+    setPreloadedAiQuiz(null);
     setCurrentLesson(lesson);
     const secId = lesson.id.split('/')[0];
     setExpandedSections(prev => ({ ...prev, [secId]: true }));
@@ -894,15 +919,14 @@ export default function App() {
               <span className="hidden md:inline">Slides v49</span>
             </a>
           )}
-          <a
-            href="/api/export-notes"
-            target="_blank"
-            className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-white/[0.03] px-2 sm:px-2.5 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:border-white/[0.15] hover:bg-white/[0.08] hover:text-white"
-            title="Xuất ghi chú ra file Markdown"
+          <button
+            onClick={() => setShowAiQuizModal(true)}
+            className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/35 bg-amber-500/15 px-2 sm:px-2.5 py-1.5 text-xs font-semibold text-amber-300 transition-colors hover:bg-amber-500/25"
+            title="Tạo Quiz mới bằng AI & lưu lên Cloudflare D1"
           >
-            <Download className="h-3.5 w-3.5 text-emerald-400" />
-            <span className="hidden md:inline">Xuất Note</span>
-          </a>
+            <Sparkles className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Tạo Quiz AI</span>
+          </button>
           <button
             onClick={() => setShowShortcutsModal(true)}
             className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-white/[0.08] bg-white/[0.03] text-slate-400 transition-colors hover:border-white/[0.15] hover:bg-white/[0.08] hover:text-white"
@@ -1113,6 +1137,82 @@ export default function App() {
                     </button>
                   </div>
                 )}
+            {aiQuizzes.length > 0 && (
+              <div className="border-b border-white/[0.06] bg-amber-500/[0.03]">
+                <div
+                  onClick={() => setAiQuizzesExpanded(prev => !prev)}
+                  className="flex cursor-pointer items-center justify-between px-3.5 py-2.5 transition-colors hover:bg-white/[0.03]"
+                >
+                  <div className="flex items-center gap-2">
+                    {aiQuizzesExpanded ? (
+                      <ChevronDown className="h-3.5 w-3.5 text-amber-400" />
+                    ) : (
+                      <ChevronRight className="h-3.5 w-3.5 text-amber-400" />
+                    )}
+                    <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+                    <span className="text-xs font-semibold text-amber-300">
+                      AI Quizzes ({aiQuizzes.length})
+                    </span>
+                  </div>
+                </div>
+                {aiQuizzesExpanded && (
+                  <div className="pb-1.5">
+                    {aiQuizzes.map(aq => {
+                      const isActive = activeAiQuiz?.id === aq.id;
+                      const res = progress.quizResults?.[aq.id];
+                      return (
+                        <div
+                          key={aq.id}
+                          onClick={() => {
+                            setActiveAiQuiz(aq);
+                            setPreloadedAiQuiz(null);
+                            setMobileMenuOpen(false);
+                          }}
+                          className={`group flex cursor-pointer items-center justify-between gap-2 px-4 py-2 text-xs transition-colors ${
+                            isActive
+                              ? 'bg-amber-500/15 text-amber-200 border-l-2 border-amber-400'
+                              : 'text-slate-300 hover:bg-white/[0.04]'
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate font-medium">{aq.title}</div>
+                            <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-slate-500">
+                              <span>{aq.questionCount} câu</span>
+                              {aq.difficulty && <span>• {aq.difficulty}</span>}
+                              {res && (
+                                <span className="text-emerald-400 font-semibold">• {res.score}%</span>
+                              )}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={async e => {
+                              e.stopPropagation();
+                              try {
+                                const delUrl = new URL(QUIZZES_API_URL, window.location.origin);
+                                delUrl.searchParams.set('id', aq.id);
+                                await fetch(delUrl.toString(), {
+                                  method: 'DELETE',
+                                  headers: getProgressHeaders()
+                                });
+                                setAiQuizzes(prev => prev.filter(item => item.id !== aq.id));
+                                if (activeAiQuiz?.id === aq.id) setActiveAiQuiz(null);
+                              } catch {
+                                // Ignore delete error
+                              }
+                            }}
+                            className="rounded p-1 text-slate-500 opacity-0 group-hover:opacity-100 hover:bg-red-500/15 hover:text-red-300 transition-opacity"
+                            title="Xóa AI Quiz"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
             {course.sections.map((sec, sIdx) => {
               const q = searchQuery.toLowerCase().trim();
               let secCompleted = 0;
@@ -1382,7 +1482,18 @@ export default function App() {
               onDragOver={e => e.preventDefault()}
               onDrop={handleDropSrt}
             >
-              {currentLesson?.type === 'video' ? (
+              {activeAiQuiz ? (
+                <QuizView
+                  key={activeAiQuiz.id}
+                  lessonId={activeAiQuiz.id}
+                  lessonTitle={activeAiQuiz.title}
+                  savedResult={progress.quizResults?.[activeAiQuiz.id]}
+                  onSaveResult={handleSaveQuizResult}
+                  quizzesApiUrl={QUIZZES_API_URL}
+                  authCode={PROGRESS_AUTH_CODE}
+                  preloadedQuiz={preloadedAiQuiz}
+                />
+              ) : currentLesson?.type === 'video' ? (
                 <div
                   ref={skinWrapperRef}
                   onPointerDownCapture={() => {
@@ -1439,6 +1550,8 @@ export default function App() {
                   lessonTitle={currentLesson.title}
                   savedResult={progress.quizResults?.[currentLesson.id]}
                   onSaveResult={handleSaveQuizResult}
+                  quizzesApiUrl={QUIZZES_API_URL}
+                  authCode={PROGRESS_AUTH_CODE}
                 />
               ) : currentLesson?.type === 'reading' ? (
                 <iframe
@@ -1506,6 +1619,7 @@ export default function App() {
                     lessonTitle={currentLesson.title}
                     subtitles={currentLesson.subtitles || []}
                     preferredLang={progress.subtitleLanguage}
+                    videoRef={videoRef}
                     onSeek={(sec) => {
                       const video = videoRef.current;
                       if (video) {
@@ -1527,6 +1641,24 @@ export default function App() {
           <span>{toastMsg}</span>
         </div>
       )}
+
+      {/* AI QUIZ GENERATOR MODAL */}
+      <AiQuizModal
+        isOpen={showAiQuizModal}
+        onClose={() => setShowAiQuizModal(false)}
+        sections={course.sections}
+        currentLesson={currentLesson}
+        completedIds={Object.keys(progress.completed).filter(k => progress.completed[k])}
+        quizzesApiUrl={QUIZZES_API_URL}
+        authCode={PROGRESS_AUTH_CODE}
+        onGenerated={(quiz, meta) => {
+          setAiQuizzes(prev => [meta, ...prev.filter(q => q.id !== meta.id)]);
+          setPreloadedAiQuiz(quiz);
+          setActiveAiQuiz(meta);
+          setAiQuizzesExpanded(true);
+          showToast('Đã tạo & lưu Quiz AI lên D1');
+        }}
+      />
 
       {/* SHORTCUTS MODAL */}
       {showShortcutsModal && (

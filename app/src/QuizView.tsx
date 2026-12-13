@@ -17,6 +17,9 @@ interface QuizViewProps {
   lessonTitle: string;
   savedResult?: QuizResult;
   onSaveResult: (lessonId: string, result: QuizResult | null) => void;
+  quizzesApiUrl?: string;
+  authCode?: string;
+  preloadedQuiz?: QuizPayload | null;
 }
 
 type QuestionFilter = 'all' | 'unanswered' | 'unsubmitted' | 'wrong' | 'flagged';
@@ -28,7 +31,15 @@ function isQuestionCorrect(q: QuizQuestionData, selected: number[]): boolean {
   return selected.every(i => set.has(i));
 }
 
-export default function QuizView({ lessonId, lessonTitle, savedResult, onSaveResult }: QuizViewProps) {
+export default function QuizView({
+  lessonId,
+  lessonTitle,
+  savedResult,
+  onSaveResult,
+  quizzesApiUrl,
+  authCode,
+  preloadedQuiz
+}: QuizViewProps) {
   const [quiz, setQuiz] = useState<QuizPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -50,11 +61,32 @@ export default function QuizView({ lessonId, lessonTitle, savedResult, onSaveRes
     setFilter('all');
     setOpenExplanations({});
 
-    fetch(`/api/quiz?id=${encodeURIComponent(lessonId)}`)
-      .then(async res => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return (await res.json()) as QuizPayload;
-      })
+    if (preloadedQuiz && preloadedQuiz.lessonId === lessonId) {
+      setQuiz(preloadedQuiz);
+      setQuestionStates(savedResult?.questions ? { ...savedResult.questions } : {});
+      setLoading(false);
+      return;
+    }
+
+    const fetchQuiz = async (): Promise<QuizPayload> => {
+      if (quizzesApiUrl) {
+        try {
+          const url = new URL(quizzesApiUrl, window.location.origin);
+          url.searchParams.set('id', lessonId);
+          const headers: Record<string, string> = {};
+          if (authCode) headers['Authorization'] = `Bearer ${authCode}`;
+          const res = await fetch(url.toString(), { headers });
+          if (res.ok) return (await res.json()) as QuizPayload;
+        } catch {
+          // Fallback to local server
+        }
+      }
+      const localRes = await fetch(`/api/quiz?id=${encodeURIComponent(lessonId)}`);
+      if (!localRes.ok) throw new Error(`HTTP ${localRes.status}`);
+      return (await localRes.json()) as QuizPayload;
+    };
+
+    fetchQuiz()
       .then(data => {
         if (cancelled) return;
         setQuiz(data);
