@@ -51,6 +51,7 @@ interface ScriptPanelProps {
   lessonTitle: string;
   subtitles: SubtitleTrack[];
   preferredLang?: string;
+  videoRef?: React.RefObject<HTMLVideoElement | null>;
   onSeek: (timeSec: number) => void;
 }
 
@@ -144,12 +145,22 @@ function groupIntoParagraphs(cues: ScriptCue[]): ScriptParagraph[] {
   return paragraphs;
 }
 
+function findActiveParagraphIndex(paragraphs: ScriptParagraph[], time: number): number {
+  for (let i = paragraphs.length - 1; i >= 0; i--) {
+    if (time + 0.2 >= paragraphs[i].start) {
+      return i;
+    }
+  }
+  return -1;
+}
+
 export default function ScriptPanel({
   isOpen,
   lessonId,
   lessonTitle,
   subtitles,
   preferredLang,
+  videoRef,
   onSeek
 }: ScriptPanelProps) {
   const [selectedLang, setSelectedLang] = useState<string>(() => {
@@ -192,6 +203,9 @@ export default function ScriptPanel({
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const paraRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const [activeParaIdx, setActiveParaIdx] = useState<number>(-1);
+  const [autoFollow, setAutoFollow] = useState<boolean>(true);
 
   const toggleScriptCol = () => {
     setShowScriptCol(prev => {
@@ -253,6 +267,41 @@ export default function ScriptPanel({
   }, [activeTrack?.path]);
 
   const paragraphs = useMemo(() => groupIntoParagraphs(cues), [cues]);
+
+  // Track video playback position to highlight active subtitle paragraph
+  useEffect(() => {
+    const video = videoRef?.current;
+    if (!video || paragraphs.length === 0) {
+      setActiveParaIdx(-1);
+      return;
+    }
+
+    const syncActivePara = () => {
+      const nextIdx = findActiveParagraphIndex(paragraphs, video.currentTime);
+      setActiveParaIdx(prev => (prev === nextIdx ? prev : nextIdx));
+    };
+
+    syncActivePara();
+    if (!isOpen || !showScriptCol) return;
+
+    video.addEventListener('timeupdate', syncActivePara);
+    video.addEventListener('seeked', syncActivePara);
+    return () => {
+      video.removeEventListener('timeupdate', syncActivePara);
+      video.removeEventListener('seeked', syncActivePara);
+    };
+  }, [videoRef, paragraphs, isOpen, showScriptCol, lessonId]);
+
+  // Auto-scroll to active subtitle paragraph
+  useEffect(() => {
+    if (!isOpen || !showScriptCol || !autoFollow || scriptQuery.trim() || activeParaIdx < 0) {
+      return;
+    }
+    paraRefs.current[activeParaIdx]?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'center'
+    });
+  }, [activeParaIdx, isOpen, showScriptCol, autoFollow, scriptQuery]);
   const fullContextText = useMemo(
     () => paragraphs.map(p => `[${formatCueTime(p.start)}] ${p.text}`).join('\n\n'),
     [paragraphs]
@@ -607,7 +656,20 @@ export default function ScriptPanel({
               <span>
                 Subtitle {(activeTrack?.lang || selectedLang).toUpperCase()} ({paragraphs.length} đoạn)
               </span>
-              <span className="text-[10px] text-slate-500">Click giờ để tua</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAutoFollow(v => !v)}
+                  className={`rounded border px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
+                    autoFollow
+                      ? 'border-amber-500/35 bg-amber-500/15 text-amber-300'
+                      : 'border-white/[0.08] text-slate-500 hover:text-slate-300'
+                  }`}
+                  title="Tự động cuộn theo vị trí video"
+                >
+                  {autoFollow ? 'Theo dõi: Bật' : 'Theo dõi: Tắt'}
+                </button>
+              </div>
             </div>
 
             <div className="border-b border-white/[0.06] px-3 py-1.5 bg-[#070A12]">
@@ -686,29 +748,46 @@ export default function ScriptPanel({
                   Video này chưa có phụ đề.
                 </div>
               ) : (
-                paragraphs.map((para, idx) => (
-                  <div key={`${para.start}-${idx}`} className="group rounded-lg p-1.5 -mx-1.5 hover:bg-white/[0.03] transition-colors">
-                    <p className="text-[12.5px] leading-relaxed text-slate-200">
-                      <button
-                        type="button"
-                        onClick={() => onSeek(para.start)}
-                        className="mr-1.5 inline-block rounded bg-white/[0.08] px-1.5 py-0.5 font-mono text-[10px] text-amber-400 hover:bg-amber-500/20 hover:text-amber-300 align-baseline"
-                        title="Tua tới đoạn này"
-                      >
-                        {formatCueTime(para.start)}
-                      </button>
-                      {para.text}
-                      <button
-                        type="button"
-                        onClick={() => handleAskAboutParagraph(para)}
-                        className="ml-1.5 inline-block rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-300 opacity-0 group-hover:opacity-100 transition-opacity hover:bg-amber-500/20 align-baseline"
-                        title="Đưa đoạn này vào ô chat AI"
-                      >
-                        Hỏi AI
-                      </button>
-                    </p>
-                  </div>
-                ))
+                paragraphs.map((para, idx) => {
+                  const isActive = idx === activeParaIdx;
+                  return (
+                    <div
+                      key={`${para.start}-${idx}`}
+                      ref={el => {
+                        paraRefs.current[idx] = el;
+                      }}
+                      className={`group rounded-lg p-1.5 -mx-1.5 border transition-colors ${
+                        isActive
+                          ? 'border-amber-500/35 bg-amber-500/10'
+                          : 'border-transparent hover:bg-white/[0.03]'
+                      }`}
+                    >
+                      <p className={`text-[12.5px] leading-relaxed ${isActive ? 'text-slate-100' : 'text-slate-200'}`}>
+                        <button
+                          type="button"
+                          onClick={() => onSeek(para.start)}
+                          className={`mr-1.5 inline-block rounded px-1.5 py-0.5 font-mono text-[10px] align-baseline transition-colors ${
+                            isActive
+                              ? 'bg-amber-500 text-slate-950 font-semibold'
+                              : 'bg-white/[0.08] text-amber-400 hover:bg-amber-500/20 hover:text-amber-300'
+                          }`}
+                          title="Tua tới đoạn này"
+                        >
+                          {formatCueTime(para.start)}
+                        </button>
+                        {para.text}
+                        <button
+                          type="button"
+                          onClick={() => handleAskAboutParagraph(para)}
+                          className="ml-1.5 inline-block rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-300 opacity-0 group-hover:opacity-100 transition-opacity hover:bg-amber-500/20 align-baseline"
+                          title="Đưa đoạn này vào ô chat AI"
+                        >
+                          Hỏi AI
+                        </button>
+                      </p>
+                    </div>
+                  );
+                })
               )}
             </div>
           </div>
