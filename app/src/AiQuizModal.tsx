@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Sparkles, X, Loader2, CheckSquare, Square } from 'lucide-react';
 import { Lesson, QuizMeta, QuizPayload, Section } from './types';
+import { AI_MODEL_OPTIONS, isAiModelId, useSelectedAiModel } from './aiModels';
 
 interface AiQuizModalProps {
   isOpen: boolean;
@@ -12,15 +13,6 @@ interface AiQuizModalProps {
   authCode: string;
   onGenerated: (quiz: QuizPayload, meta: QuizMeta) => void;
 }
-
-const MODEL_OPTIONS = [
-  { id: 'google/gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash Lite', price: '$0.25 / $1.50' },
-  { id: 'google/gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite', price: '$0.30 / $2.50' },
-  { id: 'google/gemma-4-31b-it:free', label: 'Gemma 4 31B', price: 'Free' },
-  { id: 'openai/gpt-5-nano', label: 'GPT-5 Nano', price: '$0.05 / $0.40' },
-  { id: 'openai/gpt-5.4-nano', label: 'GPT-5.4 Nano', price: '$0.20 / $1.25' },
-  { id: 'openai/gpt-oss-20b', label: 'OpenAI gpt-oss-20b', price: '$0.03 / $0.13' }
-];
 
 export default function AiQuizModal({
   isOpen,
@@ -41,7 +33,7 @@ export default function AiQuizModal({
   const [language, setLanguage] = useState<'en' | 'vi' | 'bilingual'>('bilingual');
   const [style, setStyle] = useState<'scenario' | 'concept'>('scenario');
   const [grounding, setGrounding] = useState<'strict' | 'balanced' | 'expanded'>('balanced');
-  const [model, setModel] = useState<string>('google/gemini-3.1-flash-lite');
+  const [model, setModel] = useSelectedAiModel();
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -146,7 +138,7 @@ export default function AiQuizModal({
         onClick={e => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex flex-shrink-0 items-center justify-between border-b border-white/[0.08] px-6 py-4">
+        <div className="flex flex-shrink-0 items-center justify-between border-b border-white/[0.08] px-6 py-3">
           <div className="flex items-center gap-2.5">
             <Sparkles className="h-5 w-5 text-amber-400" />
             <h3 className="text-base font-semibold text-slate-100">Tạo Quiz bằng AI & Lưu lên D1</h3>
@@ -155,7 +147,7 @@ export default function AiQuizModal({
             type="button"
             disabled={generating}
             onClick={onClose}
-            className="rounded-lg p-2 text-slate-400 hover:bg-white/[0.06] hover:text-slate-100 disabled:opacity-40"
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-white/[0.06] hover:text-slate-100 disabled:opacity-40"
           >
             <X className="h-5 w-5" />
           </button>
@@ -169,13 +161,13 @@ export default function AiQuizModal({
             }`}
           >
             {/* Left Column: Quiz Settings */}
-            <div className="flex-1 min-w-0 min-h-0 overflow-y-auto space-y-5 p-6 text-sm">
+            <div className="flex-1 min-w-0 min-h-0 overflow-y-auto space-y-3.5 p-5 text-sm">
               {/* Scope Selector */}
               <div>
-                <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">
+                <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                   Phạm vi nội dung (Scope)
                 </label>
-                <div className="grid grid-cols-3 gap-2.5">
+                <div className="grid grid-cols-3 gap-2">
                   {[
                     { id: 'lesson', label: 'Bài hiện tại', disabled: !currentLesson || currentLesson.type !== 'video' },
                     { id: 'multi_section', label: 'Theo Chương', disabled: sections.length === 0 },
@@ -186,7 +178,7 @@ export default function AiQuizModal({
                       type="button"
                       disabled={opt.disabled}
                       onClick={() => setScopeType(opt.id as typeof scopeType)}
-                      className={`min-h-[42px] rounded-xl border px-3.5 py-2.5 text-center font-medium transition-colors disabled:opacity-40 ${
+                      className={`min-h-[36px] rounded-xl border px-3 py-1.5 text-center font-medium transition-colors disabled:opacity-40 ${
                         scopeType === opt.id
                           ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
                           : 'border-white/[0.08] bg-white/[0.03] text-slate-300 hover:bg-white/[0.06]'
@@ -198,7 +190,7 @@ export default function AiQuizModal({
                 </div>
 
                 {scopeType === 'lesson' && currentLesson && (
-                  <p className="mt-2.5 rounded-xl border border-white/[0.06] bg-[#070A12] px-4 py-2.5 text-slate-300 truncate">
+                  <p className="mt-2 rounded-xl border border-white/[0.06] bg-[#070A12] px-3.5 py-2 text-xs text-slate-300 truncate">
                     Bài: <span className="font-medium text-amber-300">{currentLesson.title}</span>
                   </p>
                 )}
@@ -209,18 +201,18 @@ export default function AiQuizModal({
                     value={topic}
                     onChange={e => setTopic(e.target.value)}
                     placeholder="VD: VPC Peering vs Transit Gateway, S3 Lifecycle & Glacier..."
-                    className="mt-2.5 min-h-[44px] w-full rounded-xl border border-white/[0.1] bg-[#070A12] px-4 py-2.5 text-sm text-slate-200 placeholder-slate-500 outline-none focus:border-amber-500/60"
+                    className="mt-2 min-h-[38px] w-full rounded-xl border border-white/[0.1] bg-[#070A12] px-3.5 py-2 text-sm text-slate-200 placeholder-slate-500 outline-none focus:border-amber-500/60"
                   />
                 )}
               </div>
 
               {/* Difficulty & Question Count */}
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                     Độ khó
                   </label>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-3 gap-1.5">
                     {[
                       { id: 'easy', label: 'Dễ' },
                       { id: 'medium', label: 'Chuẩn thi' },
@@ -230,7 +222,7 @@ export default function AiQuizModal({
                         key={d.id}
                         type="button"
                         onClick={() => setDifficulty(d.id as typeof difficulty)}
-                        className={`min-h-[42px] rounded-xl border py-2 font-medium transition-colors ${
+                        className={`min-h-[36px] rounded-xl border py-1.5 text-xs sm:text-sm font-medium transition-colors ${
                           difficulty === d.id
                             ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
                             : 'border-white/[0.08] bg-white/[0.03] text-slate-300 hover:bg-white/[0.06]'
@@ -243,16 +235,16 @@ export default function AiQuizModal({
                 </div>
 
                 <div>
-                  <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                     Số câu hỏi
                   </label>
-                  <div className="grid grid-cols-4 gap-2">
+                  <div className="grid grid-cols-4 gap-1.5">
                     {[5, 10, 15, 20].map(n => (
                       <button
                         key={n}
                         type="button"
                         onClick={() => setQuestionCount(n)}
-                        className={`min-h-[42px] rounded-xl border py-2 font-mono font-medium transition-colors ${
+                        className={`min-h-[36px] rounded-xl border py-1.5 font-mono text-xs sm:text-sm font-medium transition-colors ${
                           questionCount === n
                             ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
                             : 'border-white/[0.08] bg-white/[0.03] text-slate-300 hover:bg-white/[0.06]'
@@ -266,12 +258,12 @@ export default function AiQuizModal({
               </div>
 
               {/* Question Type & Style */}
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                     Loại câu hỏi
                   </label>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-3 gap-1.5">
                     {[
                       { id: 'mixed', label: 'Hỗn hợp' },
                       { id: 'single', label: '1 đáp án' },
@@ -281,7 +273,7 @@ export default function AiQuizModal({
                         key={qt.id}
                         type="button"
                         onClick={() => setQuestionType(qt.id as typeof questionType)}
-                        className={`min-h-[42px] rounded-xl border px-2 py-2 text-xs sm:text-sm font-medium transition-colors ${
+                        className={`min-h-[36px] rounded-xl border px-2 py-1.5 text-xs font-medium transition-colors ${
                           questionType === qt.id
                             ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
                             : 'border-white/[0.08] bg-white/[0.03] text-slate-300 hover:bg-white/[0.06]'
@@ -294,19 +286,19 @@ export default function AiQuizModal({
                 </div>
 
                 <div>
-                  <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                     Phong cách
                   </label>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-2 gap-1.5">
                     {[
-                      { id: 'scenario', label: 'Tình huống (Scenario)' },
-                      { id: 'concept', label: 'Kiến thức (Concept)' }
+                      { id: 'scenario', label: 'Tình huống' },
+                      { id: 'concept', label: 'Kiến thức' }
                     ].map(st => (
                       <button
                         key={st.id}
                         type="button"
                         onClick={() => setStyle(st.id as typeof style)}
-                        className={`min-h-[42px] rounded-xl border px-2.5 py-2 text-xs sm:text-sm font-medium transition-colors ${
+                        className={`min-h-[36px] rounded-xl border px-2.5 py-1.5 text-xs sm:text-sm font-medium transition-colors ${
                           style === st.id
                             ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
                             : 'border-white/[0.08] bg-white/[0.03] text-slate-300 hover:bg-white/[0.06]'
@@ -321,10 +313,10 @@ export default function AiQuizModal({
 
               {/* Knowledge Scope / Creativity */}
               <div>
-                <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">
+                <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                   Độ mở rộng kiến thức
                 </label>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
                   {[
                     { id: 'strict', label: 'Bám sát subtitle' },
                     { id: 'balanced', label: 'Kết hợp SAA-C03' },
@@ -334,7 +326,7 @@ export default function AiQuizModal({
                       key={g.id}
                       type="button"
                       onClick={() => setGrounding(g.id as typeof grounding)}
-                      className={`min-h-[42px] rounded-xl border px-3 py-2 text-xs sm:text-sm font-medium transition-colors ${
+                      className={`min-h-[36px] rounded-xl border px-2.5 py-1.5 text-xs sm:text-sm font-medium transition-colors ${
                         grounding === g.id
                           ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
                           : 'border-white/[0.08] bg-white/[0.03] text-slate-300 hover:bg-white/[0.06]'
@@ -348,10 +340,10 @@ export default function AiQuizModal({
 
               {/* Language */}
               <div>
-                <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">
+                <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                   Ngôn ngữ
                 </label>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
                   {[
                     { id: 'bilingual', label: 'Song ngữ (Anh · Việt)' },
                     { id: 'en', label: 'Tiếng Anh (Chuẩn AWS)' },
@@ -361,7 +353,7 @@ export default function AiQuizModal({
                       key={lang.id}
                       type="button"
                       onClick={() => setLanguage(lang.id as typeof language)}
-                      className={`min-h-[42px] rounded-xl border px-3 py-2 text-xs sm:text-sm font-medium transition-colors ${
+                      className={`min-h-[36px] rounded-xl border px-2.5 py-1.5 text-xs sm:text-sm font-medium transition-colors ${
                         language === lang.id
                           ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
                           : 'border-white/[0.08] bg-white/[0.03] text-slate-300 hover:bg-white/[0.06]'
@@ -375,26 +367,23 @@ export default function AiQuizModal({
 
               {/* Model AI */}
               <div>
-                <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">
+                <label htmlFor="ai-quiz-model" className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                   Model AI
                 </label>
-                <div className={`grid grid-cols-1 gap-2 sm:grid-cols-2 ${isSplitView ? '' : 'lg:grid-cols-3'}`}>
-                  {MODEL_OPTIONS.map(m => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => setModel(m.id)}
-                      className={`flex min-h-[46px] flex-col items-start justify-center rounded-xl border px-3.5 py-2 text-left transition-colors ${
-                        model === m.id
-                          ? 'border-amber-500/60 bg-amber-500/15 text-amber-200'
-                          : 'border-white/[0.08] bg-white/[0.03] text-slate-300 hover:bg-white/[0.06]'
-                      }`}
-                    >
-                      <span className="text-xs font-semibold leading-tight">{m.label}</span>
-                      <span className="mt-0.5 text-[11px] text-slate-400">{m.price}</span>
-                    </button>
+                <select
+                  id="ai-quiz-model"
+                  value={model}
+                  onChange={e => {
+                    if (isAiModelId(e.target.value)) setModel(e.target.value);
+                  }}
+                  className="min-h-[40px] w-full rounded-xl border border-white/[0.1] bg-[#070A12] px-3 py-2 text-sm text-slate-200 outline-none focus:border-amber-500/60"
+                >
+                  {AI_MODEL_OPTIONS.map(option => (
+                    <option key={option.id} value={option.id}>
+                      {option.label} — {option.price} / 1M tokens (input/output)
+                    </option>
                   ))}
-                </div>
+                </select>
               </div>
 
               {error && (

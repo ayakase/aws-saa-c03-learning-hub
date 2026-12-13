@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { SubtitleSearchResult, SubtitleTrack } from './types';
 import MarkdownMessage from './MarkdownMessage';
+import { AI_MODEL_OPTIONS, isAiModelId, useSelectedAiModel } from './aiModels';
 
 interface ScriptCue {
   start: number;
@@ -55,17 +56,7 @@ interface ScriptPanelProps {
   onSeek: (timeSec: number) => void;
 }
 
-const MODEL_STORAGE_KEY = 'aws_saa_ai_model';
 const SCRIPT_COL_STORAGE_KEY = 'aws_saa_show_script_col';
-
-const MODEL_OPTIONS = [
-  { id: 'google/gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash Lite ($0.25/$1.50)' },
-  { id: 'google/gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite ($0.30/$2.50)' },
-  { id: 'google/gemma-4-31b-it:free', label: 'Gemma 4 31B (Free)' },
-  { id: 'openai/gpt-5-nano', label: 'GPT-5 Nano ($0.05/$0.40)' },
-  { id: 'openai/gpt-5.4-nano', label: 'GPT-5.4 Nano ($0.20/$1.25)' },
-  { id: 'openai/gpt-oss-20b', label: 'OpenAI gpt-oss-20b ($0.03/$0.13)' }
-];
 
 function parseVttTime(ts: string): number {
   const clean = ts.trim().replace(',', '.');
@@ -191,15 +182,7 @@ export default function ScriptPanel({
   const [sending, setSending] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
   const [inputText, setInputText] = useState('');
-  const [selectedModel, setSelectedModel] = useState<string>(() => {
-    try {
-      const saved = localStorage.getItem(MODEL_STORAGE_KEY);
-      if (saved && MODEL_OPTIONS.some(m => m.id === saved)) return saved;
-    } catch {
-      // Ignore storage errors
-    }
-    return MODEL_OPTIONS[0].id;
-  });
+  const [selectedModel, setSelectedModel] = useSelectedAiModel();
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -217,15 +200,6 @@ export default function ScriptPanel({
       }
       return next;
     });
-  };
-
-  const handleModelChange = (modelId: string) => {
-    setSelectedModel(modelId);
-    try {
-      localStorage.setItem(MODEL_STORAGE_KEY, modelId);
-    } catch {
-      // Ignore storage errors
-    }
   };
 
   useEffect(() => {
@@ -922,13 +896,16 @@ export default function ScriptPanel({
             <div className="mb-1.5 flex items-center justify-between gap-2">
               <select
                 value={selectedModel}
-                onChange={e => handleModelChange(e.target.value)}
+                onChange={e => {
+                  if (isAiModelId(e.target.value)) setSelectedModel(e.target.value);
+                }}
                 aria-label="Chọn model AI"
-                className="rounded border border-white/[0.08] bg-[#090D16] px-2 py-0.5 text-[10px] text-slate-300 outline-none focus:border-amber-500/60"
+                title="Model này được dùng chung với AI Quiz"
+                className="min-w-0 max-w-[70%] rounded-md border border-white/[0.1] bg-[#090D16] px-2.5 py-1 text-xs text-slate-200 outline-none focus:border-amber-500/60"
               >
-                {MODEL_OPTIONS.map(m => (
+                {AI_MODEL_OPTIONS.map(m => (
                   <option key={m.id} value={m.id}>
-                    {m.label}
+                    {m.label} ({m.price} per 1M tokens)
                   </option>
                 ))}
               </select>
