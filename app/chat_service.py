@@ -514,6 +514,7 @@ def generate_quiz(
     question_type: str = "mixed",
     language: str = "en",
     style: str = "scenario",
+    grounding: str = "balanced",
     model_override: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Generate a structured AWS SAA-C03 quiz JSON matching QuizPayload via OpenRouter."""
@@ -539,10 +540,15 @@ def generate_quiz(
         "scenario": "Scenario-based: frame questions around realistic company/architect requirements (availability, cost, security, scalability).",
         "concept": "Concept-focused: direct, concise technical questions testing exact AWS facts and comparisons.",
     }
+    grounding_map = {
+        "strict": "STRICTLY grounded in the provided Course Context only. Every question and answer must be directly verifiable from the subtitle text; do NOT introduce external AWS facts not mentioned in the context.",
+        "balanced": "Grounded primarily in the provided Course Context, supplemented with standard AWS SAA-C03 exam best practices and realistic scenarios around those same topics.",
+        "expanded": "Use the provided Course Context as the topic anchor, and freely expand beyond the video into deeper AWS SAA-C03 exam edge cases, real-world architecture trade-offs, limits, and related services.",
+    }
 
     system_prompt = (
         "You are an expert AWS Certified Solutions Architect - Associate (SAA-C03) exam writer.\n"
-        "Generate a high-quality practice quiz based strictly on the provided course context (and accurate AWS SAA-C03 knowledge).\n"
+        "Generate a high-quality practice quiz following the specified grounding, difficulty, and style.\n"
         "Return ONLY valid JSON (no markdown fences, no commentary) with this exact schema:\n"
         "{\n"
         '  "title": "Concise quiz title",\n'
@@ -567,7 +573,8 @@ def generate_quiz(
         f"- Difficulty: {diff_map.get(difficulty, diff_map['medium'])}\n"
         f"- Question type: {qtype_map.get(question_type, qtype_map['mixed'])}\n"
         f"- Language: {lang_map.get(language, lang_map['en'])}\n"
-        f"- Style: {style_map.get(style, style_map['scenario'])}\n\n"
+        f"- Style: {style_map.get(style, style_map['scenario'])}\n"
+        f"- Knowledge scope: {grounding_map.get(grounding, grounding_map['balanced'])}\n\n"
         "Course Context:\n"
         f"{context_text[:45000]}"
     )

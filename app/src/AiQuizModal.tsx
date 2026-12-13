@@ -40,6 +40,7 @@ export default function AiQuizModal({
   const [questionType, setQuestionType] = useState<'mixed' | 'single' | 'multi'>('mixed');
   const [language, setLanguage] = useState<'en' | 'vi' | 'bilingual'>('bilingual');
   const [style, setStyle] = useState<'scenario' | 'concept'>('scenario');
+  const [grounding, setGrounding] = useState<'strict' | 'balanced' | 'expanded'>('balanced');
   const [model, setModel] = useState<string>('google/gemini-3.1-flash-lite');
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -92,6 +93,7 @@ export default function AiQuizModal({
           questionType,
           language,
           style,
+          grounding,
           model
         })
       });
@@ -314,6 +316,33 @@ export default function AiQuizModal({
                       </button>
                     ))}
                   </div>
+                </div>
+              </div>
+
+              {/* Knowledge Scope / Creativity */}
+              <div>
+                <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  Độ mở rộng kiến thức
+                </label>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  {[
+                    { id: 'strict', label: 'Bám sát subtitle' },
+                    { id: 'balanced', label: 'Kết hợp SAA-C03' },
+                    { id: 'expanded', label: 'Mở rộng nâng cao' }
+                  ].map(g => (
+                    <button
+                      key={g.id}
+                      type="button"
+                      onClick={() => setGrounding(g.id as typeof grounding)}
+                      className={`min-h-[42px] rounded-xl border px-3 py-2 text-xs sm:text-sm font-medium transition-colors ${
+                        grounding === g.id
+                          ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
+                          : 'border-white/[0.08] bg-white/[0.03] text-slate-300 hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      {g.label}
+                    </button>
+                  ))}
                 </div>
               </div>
 

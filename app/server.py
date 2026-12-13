@@ -565,6 +565,7 @@ class StudyTrackerHandler(SimpleHTTPRequestHandler):
                     question_type=payload.get("questionType") or "mixed",
                     language=payload.get("language") or "en",
                     style=payload.get("style") or "scenario",
+                    grounding=payload.get("grounding") or "balanced",
                     model_override=payload.get("model"),
                 )
                 self.send_json({
